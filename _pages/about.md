@@ -10,6 +10,7 @@ Who Am I?
 ======
 - Year 1 Material Science and Engineering student @ National Yang Ming Chiao Tung University, Taiwan
 - Rhythm Gamer (Chunithm, OSU!, SDVX)
+- NYCU Vulpes Racing Team Member
 
 Academic
 ======
