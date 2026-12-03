@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-Hant">
+<html lang="zh-Hant" data-theme="light">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -11,7 +11,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="modulepreload" href="./wasm/ferrochart_wasm.js" />
   <link rel="preload" href="./wasm/ferrochart_wasm_bg.wasm" as="fetch" crossorigin="anonymous" />
-  <link rel="stylesheet" href="./style.css?v=2" />
+  <link rel="stylesheet" href="./style.css?v=3" />
 </head>
 <body>
 
@@ -24,6 +24,10 @@
 
     <div class="of-actions">
       <div class="status-pill" id="ws-status">● 連線中</div>
+      <div class="capsule-group" id="theme-group" role="group" aria-label="日夜間模式">
+        <button class="btn active" data-theme="light" type="button">日間</button>
+        <button class="btn" data-theme="dark" type="button">夜間</button>
+      </div>
       <div class="capsule-group" id="src-group" title="混合雙源：HL 即時 K 線/成交流 ＋ BN 歷史訂單流與 OI；純 HL：完全零 Binance 依賴">
         <button class="btn active" data-mode="hybrid" type="button">混合 HL+BN</button>
         <button class="btn" data-mode="hl" type="button">純 HL</button>
@@ -91,15 +95,15 @@
       <div class="chart-card">
         <div class="chart-viewport">
           <div class="pane-legend" id="pane-legend">
-            <span><strong style="color:#ffffff">Pane0:</strong> HL K線 + VWAP/EMA</span>
-            <span><strong style="color:#22c55e">Pane1:</strong> <span id="l-p1-lbl">永續Delta($M)</span></span>
-            <span><strong style="color:#f59e0b">Pane2:</strong> <span id="l-p2-lbl">BN永續CVD</span> <span id="l-pcvd">--</span> / <strong style="color:#38bdf8">現貨CVD</strong> <span id="l-scvd">--</span></span>
-            <span><strong style="color:#a78bfa">Pane3:</strong> <span id="l-p3-lbl">BN OI(k)</span></span>
+            <span><strong class="leg-p0">Pane0:</strong> HL K線 + VWAP/EMA</span>
+            <span><strong class="leg-p1">Pane1:</strong> <span id="l-p1-lbl">永續Delta($M)</span></span>
+            <span><strong class="leg-p2">Pane2:</strong> <span id="l-p2-lbl">BN永續CVD</span> <span id="l-pcvd">--</span> / <strong class="leg-p2s">現貨CVD</strong> <span id="l-scvd">--</span></span>
+            <span><strong class="leg-p3">Pane3:</strong> <span id="l-p3-lbl">BN OI(k)</span></span>
           </div>
           <canvas id="chart-canvas"></canvas>
         </div>
         <div class="chart-card__foot">
-          <span>( FerroChart 0.4.0 · Rust WebAssembly )</span>
+          <span id="chart-theme-tag">( FerroChart 0.4.0 · Light · WebAssembly )</span>
           <span>Drag pan · Wheel zoom · Esc cancel</span>
         </div>
       </div>
@@ -196,6 +200,6 @@
     </div>
   </footer>
 
-  <script type="module" src="./app.js?v=2"></script>
+  <script type="module" src="./app.js?v=3"></script>
 </body>
 </html>

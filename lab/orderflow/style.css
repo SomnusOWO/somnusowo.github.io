@@ -1,25 +1,151 @@
 /* ==========================================================================
-   Somnus Lab · OrderFlow WASM Terminal (matches /lab/ design system)
+   Somnus Lab · OrderFlow WASM Terminal (Day / Night dual theme matching /lab/)
    ========================================================================== */
-:root {
+:root,
+html[data-theme="light"] {
   --bg: #f0f1fa;
   --surface: #ffffff;
+  --surface-2: #f4f5fc;
   --ink: #0d0e13;
   --ink-2: #5b5e6e;
   --blue: #1b2cf2;
+  --blue-hover: #1422c9;
   --pill: #e2e3ee;
   --pill-hover: #d4d6e6;
-  --card: #131722;
   --line: rgba(13, 14, 19, 0.12);
+  --line-strong: rgba(13, 14, 19, 0.26);
+  --crumb: rgba(13, 14, 19, 0.26);
+  --active-btn-bg: #0d0e13;
+  --active-btn-ink: #ffffff;
+  --btn-hover-bg: rgba(13, 14, 19, 0.07);
+
+  --chart-bg: #ffffff;
+  --chart-border: rgba(13, 14, 19, 0.12);
+  --chart-shadow: 0 22px 48px -24px rgba(13, 14, 19, 0.14);
+  --chart-foot-bg: #f7f8fc;
+  --chart-foot-border: rgba(13, 14, 19, 0.09);
+  --chart-foot-ink: #5b5e6e;
+
+  --legend-bg: rgba(255, 255, 255, 0.88);
+  --legend-ink: #0d0e13;
+  --legend-border: rgba(13, 14, 19, 0.10);
+  --leg-p0: #0d0e13;
+  --leg-p1: #059669;
+  --leg-p2: #d97706;
+  --leg-p2s: #0284c7;
+  --leg-p3: #1b2cf2;
+
   --pos: #059669;
   --neg: #dc2626;
   --amber-ink: #b45309;
   --cyan-ink: #0369a1;
+  --status-bg: rgba(5, 150, 105, 0.11);
+  --status-border: rgba(5, 150, 105, 0.28);
+  --status-warn-bg: rgba(217, 119, 6, 0.12);
+  --status-warn-border: rgba(217, 119, 6, 0.30);
+
+  --track-bg: #eceef7;
+  --cur-row-bg: rgba(27, 44, 242, 0.08);
+  --cur-row-border: rgba(27, 44, 242, 0.35);
+
+  --wall-solid-bg: #ecfdf5;
+  --wall-solid-ink: #047857;
+  --wall-solid-border: rgba(5, 150, 105, 0.35);
+  --wall-flash-bg: #fffbeb;
+  --wall-flash-ink: #b45309;
+  --wall-flash-border: rgba(217, 119, 6, 0.40);
+  --wall-new-bg: #f1f5f9;
+  --wall-new-ink: #475569;
+  --wall-new-border: rgba(13, 14, 19, 0.14);
+
+  --badge-hl-bg: rgba(27, 44, 242, 0.10);
+  --badge-perp-bg: rgba(217, 119, 6, 0.12);
+  --badge-spot-bg: rgba(3, 105, 161, 0.12);
+  --lvl-res-bg: rgba(220, 38, 38, 0.10);
+  --lvl-sup-bg: rgba(5, 150, 105, 0.11);
+  --lvl-lvn-bg: rgba(217, 119, 6, 0.12);
+  --lvl-abs-bg: rgba(27, 44, 242, 0.10);
+  --lvl-warn-bg: rgba(217, 119, 6, 0.14);
+
+  --menu-shadow: 0 30px 60px -20px rgba(13, 14, 19, 0.25);
+  --footer-bg: #0d0e13;
+  --footer-border: transparent;
+
   --pad: clamp(16px, 3vw, 44px);
   --r: 18px;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --font: "Inter Tight", system-ui, -apple-system, "PingFang TC", "Noto Sans TC", "Segoe UI", sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+html[data-theme="dark"] {
+  --bg: #0b0c12;
+  --surface: #131520;
+  --surface-2: #191c2b;
+  --ink: #f1f3fa;
+  --ink-2: #9499ad;
+  --blue: #5266ff;
+  --blue-hover: #6779ff;
+  --pill: #1c1f2e;
+  --pill-hover: #282c40;
+  --line: rgba(255, 255, 255, 0.10);
+  --line-strong: rgba(255, 255, 255, 0.24);
+  --crumb: rgba(255, 255, 255, 0.22);
+  --active-btn-bg: #f1f3fa;
+  --active-btn-ink: #0d0e13;
+  --btn-hover-bg: rgba(255, 255, 255, 0.08);
+
+  --chart-bg: #131722;
+  --chart-border: rgba(255, 255, 255, 0.10);
+  --chart-shadow: 0 26px 56px -26px rgba(0, 0, 0, 0.58);
+  --chart-foot-bg: #0e1018;
+  --chart-foot-border: rgba(255, 255, 255, 0.08);
+  --chart-foot-ink: rgba(255, 255, 255, 0.56);
+
+  --legend-bg: rgba(13, 14, 19, 0.80);
+  --legend-ink: #e2e8f0;
+  --legend-border: rgba(255, 255, 255, 0.10);
+  --leg-p0: #ffffff;
+  --leg-p1: #22c55e;
+  --leg-p2: #f59e0b;
+  --leg-p2s: #38bdf8;
+  --leg-p3: #a78bfa;
+
+  --pos: #22c55e;
+  --neg: #f87171;
+  --amber-ink: #fbbf24;
+  --cyan-ink: #38bdf8;
+  --status-bg: rgba(34, 197, 94, 0.14);
+  --status-border: rgba(34, 197, 94, 0.34);
+  --status-warn-bg: rgba(245, 158, 11, 0.14);
+  --status-warn-border: rgba(245, 158, 11, 0.36);
+
+  --track-bg: #1f2436;
+  --cur-row-bg: rgba(82, 102, 255, 0.18);
+  --cur-row-border: rgba(129, 140, 248, 0.48);
+
+  --wall-solid-bg: rgba(16, 185, 129, 0.18);
+  --wall-solid-ink: #34d399;
+  --wall-solid-border: rgba(16, 185, 129, 0.42);
+  --wall-flash-bg: rgba(245, 158, 11, 0.18);
+  --wall-flash-ink: #fbbf24;
+  --wall-flash-border: rgba(245, 158, 11, 0.45);
+  --wall-new-bg: rgba(148, 163, 184, 0.14);
+  --wall-new-ink: #cbd5e1;
+  --wall-new-border: rgba(148, 163, 184, 0.30);
+
+  --badge-hl-bg: rgba(82, 102, 255, 0.22);
+  --badge-perp-bg: rgba(245, 158, 11, 0.18);
+  --badge-spot-bg: rgba(56, 189, 248, 0.16);
+  --lvl-res-bg: rgba(248, 113, 113, 0.15);
+  --lvl-sup-bg: rgba(34, 197, 94, 0.15);
+  --lvl-lvn-bg: rgba(251, 191, 36, 0.16);
+  --lvl-abs-bg: rgba(82, 102, 255, 0.20);
+  --lvl-warn-bg: rgba(245, 158, 11, 0.18);
+
+  --menu-shadow: 0 30px 60px -20px rgba(0, 0, 0, 0.65);
+  --footer-bg: #07080c;
+  --footer-border: rgba(255, 255, 255, 0.08);
 }
 
 *, *::before, *::after {
@@ -40,6 +166,7 @@ body {
   line-height: 1.4;
   -webkit-font-smoothing: antialiased;
   overflow-x: hidden;
+  transition: background 0.25s var(--ease), color 0.25s var(--ease);
 }
 
 a {
@@ -143,7 +270,7 @@ button:hover .roll .ch,
 }
 
 .of-crumb {
-  color: rgba(13, 14, 19, 0.25);
+  color: var(--crumb);
   font-size: 16px;
   font-weight: 400;
 }
@@ -178,12 +305,13 @@ button:hover .roll .ch,
 }
 
 .pill--dark {
-  background: var(--ink);
-  color: #fff;
+  background: var(--active-btn-bg);
+  color: var(--active-btn-ink);
 }
 
 .pill--dark:hover {
   background: var(--blue);
+  color: #fff;
 }
 
 .pill--light {
@@ -201,7 +329,7 @@ button:hover .roll .ch,
 }
 
 .pill.toggle-on:hover {
-  background: #1422c9;
+  background: var(--blue-hover);
 }
 
 .dot {
@@ -248,16 +376,16 @@ button:hover .roll .ch,
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.02em;
-  background: rgba(5, 150, 105, 0.11);
+  background: var(--status-bg);
   color: var(--pos);
-  border: 1px solid rgba(5, 150, 105, 0.28);
+  border: 1px solid var(--status-border);
   white-space: nowrap;
 }
 
 .status-pill.reconnecting {
-  background: rgba(217, 119, 6, 0.12);
+  background: var(--status-warn-bg);
   color: var(--amber-ink);
-  border-color: rgba(217, 119, 6, 0.3);
+  border-color: var(--status-warn-border);
 }
 
 .menu {
@@ -267,10 +395,11 @@ button:hover .roll .ch,
   width: 280px;
   z-index: 60;
   background: var(--surface);
+  color: var(--ink);
   border: 1px solid var(--line);
   border-radius: var(--r);
   padding: 14px 10px 12px;
-  box-shadow: 0 30px 60px -20px rgba(13, 14, 19, 0.25);
+  box-shadow: var(--menu-shadow);
   transform-origin: top right;
   transform: scale(0.92) translateY(-8px);
   opacity: 0;
@@ -394,12 +523,12 @@ button:hover .roll .ch,
 
 .btn:hover {
   color: var(--ink);
-  background: rgba(13, 14, 19, 0.07);
+  background: var(--btn-hover-bg);
 }
 
 .btn.active {
-  background: var(--ink);
-  color: #fff;
+  background: var(--active-btn-bg);
+  color: var(--active-btn-ink);
 }
 
 /* ---------- Main Terminal Stage ---------- */
@@ -419,9 +548,10 @@ button:hover .roll .ch,
   min-height: 0;
   border-radius: var(--r);
   overflow: hidden;
-  background: var(--card);
-  border: 1px solid rgba(13, 14, 19, 0.1);
-  box-shadow: 0 26px 56px -26px rgba(13, 14, 19, 0.28);
+  background: var(--chart-bg);
+  border: 1px solid var(--chart-border);
+  box-shadow: var(--chart-shadow);
+  transition: background 0.25s var(--ease), border-color 0.25s;
 }
 
 .chart-viewport {
@@ -448,12 +578,18 @@ button:hover .roll .ch,
   gap: 6px 12px;
   font-size: 11px;
   font-family: var(--mono);
-  color: #e2e8f0;
-  background: rgba(13, 14, 19, 0.78);
+  color: var(--legend-ink);
+  background: var(--legend-bg);
   padding: 5px 10px;
   border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--legend-border);
 }
+
+.leg-p0 { color: var(--leg-p0); }
+.leg-p1 { color: var(--leg-p1); }
+.leg-p2 { color: var(--leg-p2); }
+.leg-p2s { color: var(--leg-p2s); }
+.leg-p3 { color: var(--leg-p3); }
 
 .chart-card__foot {
   display: flex;
@@ -462,9 +598,9 @@ button:hover .roll .ch,
   gap: 12px;
   height: 28px;
   padding: 0 14px;
-  background: var(--ink);
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-  color: rgba(255, 255, 255, 0.56);
+  background: var(--chart-foot-bg);
+  border-top: 1px solid var(--chart-foot-border);
+  color: var(--chart-foot-ink);
   font-size: 10.5px;
   font-weight: 500;
   letter-spacing: 0.05em;
@@ -472,7 +608,7 @@ button:hover .roll .ch,
   flex-shrink: 0;
 }
 
-/* ---------- Light Sidebar Cards ---------- */
+/* ---------- Sidebar Cards ---------- */
 .sidebar {
   display: flex;
   flex-direction: column;
@@ -490,6 +626,7 @@ button:hover .roll .ch,
   flex-direction: column;
   gap: 8px;
   min-height: 0;
+  transition: background 0.25s var(--ease), border-color 0.25s;
 }
 
 .card-hdr {
@@ -524,7 +661,7 @@ button:hover .roll .ch,
 }
 
 .imb-card {
-  background: var(--bg);
+  background: var(--surface-2);
   border-radius: 10px;
   padding: 6px 9px;
   font-family: var(--mono);
@@ -567,8 +704,8 @@ button:hover .roll .ch,
 }
 
 .dom-row.cur {
-  background: rgba(27, 44, 242, 0.08);
-  border: 1px solid rgba(27, 44, 242, 0.35);
+  background: var(--cur-row-bg);
+  border: 1px solid var(--cur-row-border);
 }
 
 .dom-px {
@@ -582,7 +719,7 @@ button:hover .roll .ch,
 
 .bar-track {
   height: 10px;
-  background: #eceef7;
+  background: var(--track-bg);
   border-radius: 3px;
   display: flex;
   overflow: hidden;
@@ -637,21 +774,21 @@ button:hover .roll .ch,
 }
 
 .wall-solid {
-  background: #ecfdf5;
-  color: #047857;
-  border: 1px solid rgba(5, 150, 105, 0.35);
+  background: var(--wall-solid-bg);
+  color: var(--wall-solid-ink);
+  border: 1px solid var(--wall-solid-border);
 }
 
 .wall-flash {
-  background: #fffbeb;
-  color: #b45309;
-  border: 1px solid rgba(217, 119, 6, 0.4);
+  background: var(--wall-flash-bg);
+  color: var(--wall-flash-ink);
+  border: 1px solid var(--wall-flash-border);
 }
 
 .wall-new {
-  background: #f1f5f9;
-  color: #475569;
-  border: 1px solid rgba(13, 14, 19, 0.14);
+  background: var(--wall-new-bg);
+  color: var(--wall-new-ink);
+  border: 1px solid var(--wall-new-border);
 }
 
 .ratios-row {
@@ -661,7 +798,7 @@ button:hover .roll .ch,
 }
 
 .ratio-box {
-  background: var(--bg);
+  background: var(--surface-2);
   border-radius: 10px;
   padding: 6px 8px;
 }
@@ -703,7 +840,7 @@ button:hover .roll .ch,
   gap: 4px;
   padding: 4px 7px;
   border-radius: 8px;
-  background: var(--bg);
+  background: var(--surface-2);
 }
 
 .badge {
@@ -715,17 +852,17 @@ button:hover .roll .ch,
 }
 
 .badge-hl {
-  background: rgba(27, 44, 242, 0.1);
+  background: var(--badge-hl-bg);
   color: var(--blue);
 }
 
 .badge-perp {
-  background: rgba(217, 119, 6, 0.12);
+  background: var(--badge-perp-bg);
   color: var(--amber-ink);
 }
 
 .badge-spot {
-  background: rgba(3, 105, 161, 0.12);
+  background: var(--badge-spot-bg);
   color: var(--cyan-ink);
 }
 
@@ -793,12 +930,12 @@ button:hover .roll .ch,
   display: flex;
   flex-direction: column;
   gap: 8px;
-  transition: transform 0.35s var(--ease), border-color 0.25s;
+  transition: transform 0.35s var(--ease), border-color 0.25s, background 0.25s;
 }
 
 .lvl-card:hover {
   transform: translateY(-2px);
-  border-color: rgba(13, 14, 19, 0.26);
+  border-color: var(--line-strong);
 }
 
 .lvl-top {
@@ -818,22 +955,22 @@ button:hover .roll .ch,
 }
 
 .lvl-kind--res {
-  background: rgba(239, 68, 68, 0.11);
+  background: var(--lvl-res-bg);
   color: var(--neg);
 }
 
 .lvl-kind--sup {
-  background: rgba(5, 150, 105, 0.11);
+  background: var(--lvl-sup-bg);
   color: var(--pos);
 }
 
 .lvl-kind--lvn {
-  background: rgba(217, 119, 6, 0.12);
+  background: var(--lvl-lvn-bg);
   color: var(--amber-ink);
 }
 
 .lvl-kind--abs {
-  background: rgba(27, 44, 242, 0.1);
+  background: var(--lvl-abs-bg);
   color: var(--blue);
 }
 
@@ -871,19 +1008,20 @@ button:hover .roll .ch,
   font-weight: 500;
   padding: 3px 9px;
   border-radius: 999px;
-  background: var(--bg);
+  background: var(--surface-2);
   color: var(--ink);
 }
 
 .lvl-tag--warn {
-  background: rgba(217, 119, 6, 0.14);
+  background: var(--lvl-warn-bg);
   color: var(--amber-ink);
 }
 
-/* ---------- Dark Rounded Footer (matches /lab/ .footer) ---------- */
+/* ---------- Dark Rounded Footer ---------- */
 .footer {
-  background: var(--ink);
+  background: var(--footer-bg);
   color: #fff;
+  border-top: 1px solid var(--footer-border);
   border-radius: 28px 28px 0 0;
   overflow: hidden;
 }
@@ -1019,7 +1157,8 @@ button:hover .roll .ch,
   }
 
   .of-actions {
-    justify-content: space-between;
+    justify-content: flex-start;
+    gap: 6px;
     width: 100%;
   }
 
