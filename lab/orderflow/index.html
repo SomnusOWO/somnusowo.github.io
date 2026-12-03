@@ -11,7 +11,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="modulepreload" href="./wasm/ferrochart_wasm.js" />
   <link rel="preload" href="./wasm/ferrochart_wasm_bg.wasm" as="fetch" crossorigin="anonymous" />
-  <link rel="stylesheet" href="./style.css?v=4" />
+  <link rel="stylesheet" href="./style.css?v=5" />
 </head>
 <body>
 
@@ -78,6 +78,12 @@
       </div>
 
       <div class="dock-right">
+        <div class="capsule-group" id="pane-group" role="group" aria-label="Toggle chart panes">
+          <button class="btn active" data-pane="delta" type="button" aria-pressed="true">Delta</button>
+          <button class="btn active" data-pane="cvd" type="button" aria-pressed="true">CVD</button>
+          <button class="btn active" data-pane="oi" type="button" aria-pressed="true">OI</button>
+          <button class="btn active" data-pane="legend" type="button" aria-pressed="true">Legend</button>
+        </div>
         <button class="pill pill--sm toggle-on" id="btn-sr" type="button"><span class="roll">S/R Bands</span><i class="dot"></i></button>
         <div class="capsule-group" id="draw-group">
           <button class="btn active" data-tool="cursor" type="button">Cursor</button>
@@ -96,9 +102,9 @@
         <div class="chart-viewport">
           <div class="pane-legend" id="pane-legend">
             <span><strong class="leg-p0">Pane0:</strong> HL Candles + VWAP/EMA</span>
-            <span><strong class="leg-p1">Pane1:</strong> <span id="l-p1-lbl">Perp Delta ($M)</span></span>
-            <span><strong class="leg-p2">Pane2:</strong> <span id="l-p2-lbl">BN Perp CVD</span> <span id="l-pcvd">--</span> / <strong class="leg-p2s">Spot CVD</strong> <span id="l-scvd">--</span></span>
-            <span><strong class="leg-p3">Pane3:</strong> <span id="l-p3-lbl">BN OI (k)</span></span>
+            <span id="leg-item-delta"><strong class="leg-p1">Pane1:</strong> <span id="l-p1-lbl">Perp Delta ($M)</span></span>
+            <span id="leg-item-cvd"><strong class="leg-p2">Pane2:</strong> <span id="l-p2-lbl">BN Perp CVD</span> <span id="l-pcvd">--</span> / <strong class="leg-p2s">Spot CVD</strong> <span id="l-scvd">--</span></span>
+            <span id="leg-item-oi"><strong class="leg-p3">Pane3:</strong> <span id="l-p3-lbl">BN OI (k)</span></span>
           </div>
           <canvas id="chart-canvas"></canvas>
         </div>
@@ -200,6 +206,6 @@
     </div>
   </footer>
 
-  <script type="module" src="./app.js?v=4"></script>
+  <script type="module" src="./app.js?v=5"></script>
 </body>
 </html>

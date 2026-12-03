@@ -77,11 +77,34 @@ function getStoredTheme() {
 let curTheme = getStoredTheme();
 document.documentElement.dataset.theme = curTheme;
 
+function getStoredPanes() {
+  const defaults = { delta: true, cvd: true, oi: true, legend: true };
+  try {
+    const raw = localStorage.getItem('of_panes_v1');
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw);
+    return {
+      delta: parsed.delta !== false,
+      cvd: parsed.cvd !== false,
+      oi: parsed.oi !== false,
+      legend: parsed.legend !== false,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+const paneState = getStoredPanes();
+function getPaneKey() {
+  return `${paneState.delta ? 1 : 0}${paneState.cvd ? 1 : 0}${paneState.oi ? 1 : 0}`;
+}
+
 let wasmReady = false;
 let wasmInitPromise = null;
 let chart = null;
 let chartInterval = '';
 let chartTheme = '';
+let chartPaneKey = '';
 let srLayerId = null;
 let candlesSeries = null;
 let deltaSeries = null;
@@ -687,9 +710,9 @@ async function pollLiveBinance(mySeq) {
     if (Number.isFinite(d.oiK) && d.oiK > 0) {
       liveOiK = d.oiK;
       $('m-oi').textContent = `${d.oiK.toFixed(1)}k`;
-      if (oiSeries && lastFutBarTime > 0) {
-        oiSeries.update({ time: lastFutBarTime, value: d.oiK });
+      if (lastFutBarTime > 0) {
         upsertScalarBuffer(lastBootstrapData?.oi, lastFutBarTime, d.oiK);
+        if (oiSeries) oiSeries.update({ time: lastFutBarTime, value: d.oiK });
       }
     }
     if (Number.isFinite(d.fundingPct)) {
@@ -810,9 +833,9 @@ function connectHlStream(mySeq) {
         if (Number.isFinite(oiK) && oiK > 0) {
           liveOiK = oiK;
           $('m-oi').textContent = `${oiK.toFixed(1)}k`;
-          if (oiSeries && lastFutBarTime > 0) {
-            oiSeries.update({ time: lastFutBarTime, value: oiK });
+          if (lastFutBarTime > 0) {
             upsertScalarBuffer(lastBootstrapData?.oi, lastFutBarTime, oiK);
+            if (oiSeries) oiSeries.update({ time: lastFutBarTime, value: oiK });
           }
         }
         if (Number.isFinite(fund1h)) {
@@ -879,9 +902,9 @@ function connectSpotStream(mySeq) {
         }
         lastSpotBarDelta = spotDeltaM;
         const curSpotCvd = baseSpotCvd + spotDeltaM;
-        if (spotCvdSeries && t <= Math.max(lastFutBarTime, lastSpotBarTime)) {
-          spotCvdSeries.update({ time: t, value: curSpotCvd });
+        if (t <= Math.max(lastFutBarTime, lastSpotBarTime)) {
           upsertScalarBuffer(lastBootstrapData?.spotCvd, t, curSpotCvd);
+          if (spotCvdSeries) spotCvdSeries.update({ time: t, value: curSpotCvd });
           $('l-scvd').textContent = `${curSpotCvd >= 0 ? '+' : ''}${curSpotCvd.toFixed(1)}M`;
         }
       } else if (stream.endsWith('@aggTrade')) {
@@ -914,7 +937,8 @@ function ensureWasm() {
 }
 
 async function ensureChart(interval) {
-  if (chart && chartInterval === interval && chartTheme === curTheme) return chart;
+  const paneKey = getPaneKey();
+  if (chart && chartInterval === interval && chartTheme === curTheme && chartPaneKey === paneKey) return chart;
   if (chart) {
     try { chart.destroy(); } catch {}
     chart = null;
@@ -937,6 +961,7 @@ async function ensureChart(interval) {
   });
   chartInterval = interval;
   chartTheme = curTheme;
+  chartPaneKey = paneKey;
 
   const themeTag = $('chart-theme-tag');
   if (themeTag) {
@@ -949,40 +974,46 @@ async function ensureChart(interval) {
     downColor: pal.candleDown,
   });
 
-  const pDelta = chart.addPane(0.19);
-  deltaSeries = chart.addSeries('histogram', { color: pal.deltaUp }, pDelta);
-  deltaSeries.createPriceLine({
-    price: 0.0,
-    title: 'Δ $0M',
-    color: pal.zeroLine,
-    lineStyle: 'dashed',
-    lineWidth: 1.0,
-    axisLabelVisible: true,
-  });
+  if (paneState.delta) {
+    const pDelta = chart.addPane(0.19);
+    deltaSeries = chart.addSeries('histogram', { color: pal.deltaUp }, pDelta);
+    deltaSeries.createPriceLine({
+      price: 0.0,
+      title: 'Δ $0M',
+      color: pal.zeroLine,
+      lineStyle: 'dashed',
+      lineWidth: 1.0,
+      axisLabelVisible: true,
+    });
+  }
 
-  const pCvd = chart.addPane(0.20);
-  perpCvdSeries = chart.addSeries('line', { color: pal.perpCvd, lineWidth: 2.0 }, pCvd);
-  spotCvdSeries = chart.addSeries('line', { color: pal.spotCvd, lineWidth: 2.0 }, pCvd);
-  perpCvdSeries.createPriceLine({
-    price: 0.0,
-    title: 'CVD $0M',
-    color: pal.zeroLine,
-    lineStyle: 'dashed',
-    lineWidth: 1.0,
-    axisLabelVisible: true,
-  });
+  if (paneState.cvd) {
+    const pCvd = chart.addPane(0.20);
+    perpCvdSeries = chart.addSeries('line', { color: pal.perpCvd, lineWidth: 2.0 }, pCvd);
+    spotCvdSeries = chart.addSeries('line', { color: pal.spotCvd, lineWidth: 2.0 }, pCvd);
+    perpCvdSeries.createPriceLine({
+      price: 0.0,
+      title: 'CVD $0M',
+      color: pal.zeroLine,
+      lineStyle: 'dashed',
+      lineWidth: 1.0,
+      axisLabelVisible: true,
+    });
+  }
 
-  const pOi = chart.addPane(0.18);
-  oiSeries = chart.addSeries(
-    'area',
-    {
-      color: pal.oiLine,
-      topFill: pal.oiTop,
-      bottomFill: pal.oiBottom,
-      lineWidth: 2.0,
-    },
-    pOi,
-  );
+  if (paneState.oi) {
+    const pOi = chart.addPane(0.18);
+    oiSeries = chart.addSeries(
+      'area',
+      {
+        color: pal.oiLine,
+        topFill: pal.oiTop,
+        bottomFill: pal.oiBottom,
+        lineWidth: 2.0,
+      },
+      pOi,
+    );
+  }
   return chart;
 }
 
@@ -1067,14 +1098,22 @@ function renderChartBuffers(data, restoreRange = null) {
     close: Float64Array.from(c.c),
     volume: Float64Array.from(c.v),
   });
-  deltaSeries.setData({
-    time: Float64Array.from(pd.t),
-    value: Float64Array.from(pd.v),
-    color: pd.v.map((v) => (v >= 0 ? pal.deltaUp : pal.deltaDown)),
-  });
-  perpCvdSeries.setData({ time: Float64Array.from(pc.t), value: Float64Array.from(pc.v) });
-  spotCvdSeries.setData({ time: Float64Array.from(sc.t), value: Float64Array.from(sc.v) });
-  oiSeries.setData({ time: Float64Array.from(oi.t), value: Float64Array.from(oi.v) });
+  if (deltaSeries) {
+    deltaSeries.setData({
+      time: Float64Array.from(pd.t),
+      value: Float64Array.from(pd.v),
+      color: pd.v.map((v) => (v >= 0 ? pal.deltaUp : pal.deltaDown)),
+    });
+  }
+  if (perpCvdSeries) {
+    perpCvdSeries.setData({ time: Float64Array.from(pc.t), value: Float64Array.from(pc.v) });
+  }
+  if (spotCvdSeries) {
+    spotCvdSeries.setData({ time: Float64Array.from(sc.t), value: Float64Array.from(sc.v) });
+  }
+  if (oiSeries) {
+    oiSeries.setData({ time: Float64Array.from(oi.t), value: Float64Array.from(oi.v) });
+  }
 
   syncOverlayIndicator(curInterval);
   renderLevels(lastLevels);
@@ -1332,13 +1371,44 @@ $('btn-fit').addEventListener('click', () => {
   if (chart) chart.fitContent();
 });
 
-let themeSwitchSeq = 0;
+let rebuildSeq = 0;
 
 function syncThemeButtons() {
   document.documentElement.dataset.theme = curTheme;
   document.querySelectorAll('#theme-group .btn').forEach((b) => {
     b.classList.toggle('active', b.dataset.theme === curTheme);
   });
+}
+
+function syncPaneControls() {
+  document.querySelectorAll('#pane-group .btn[data-pane]').forEach((b) => {
+    const on = Boolean(paneState[b.dataset.pane]);
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+  $('pane-legend')?.classList.toggle('is-hidden', !paneState.legend);
+  $('leg-item-delta')?.classList.toggle('is-hidden', !paneState.delta);
+  $('leg-item-cvd')?.classList.toggle('is-hidden', !paneState.cvd);
+  $('leg-item-oi')?.classList.toggle('is-hidden', !paneState.oi);
+}
+
+async function rebuildChartPreservingView() {
+  rebuildSeq += 1;
+  const mySeq = rebuildSeq;
+  if (!wasmReady || !lastBootstrapData) return;
+
+  let vr = null;
+  try {
+    vr = chart ? chart.visibleLogicalRange() : null;
+  } catch {}
+  await ensureChart(curInterval);
+  if (mySeq !== rebuildSeq) return;
+
+  renderChartBuffers(lastBootstrapData, vr);
+  const activeTool = document.querySelector('#draw-group .btn.active[data-tool]')?.dataset.tool;
+  if (activeTool && activeTool !== 'cursor') {
+    try { chart.drawings.startTool(activeTool); } catch {}
+  }
 }
 
 async function switchTheme(nextTheme) {
@@ -1348,23 +1418,18 @@ async function switchTheme(nextTheme) {
     localStorage.setItem('of_theme_v1', curTheme);
   } catch {}
   syncThemeButtons();
+  await rebuildChartPreservingView();
+}
 
-  themeSwitchSeq += 1;
-  const myThemeSeq = themeSwitchSeq;
-  if (!wasmReady || !lastBootstrapData) return;
-
-  let vr = null;
+async function togglePane(paneKey) {
+  if (!(paneKey in paneState)) return;
+  paneState[paneKey] = !paneState[paneKey];
   try {
-    vr = chart ? chart.visibleLogicalRange() : null;
+    localStorage.setItem('of_panes_v1', JSON.stringify(paneState));
   } catch {}
-  await ensureChart(curInterval);
-  if (myThemeSeq !== themeSwitchSeq || curTheme !== nextTheme) return;
-
-  renderChartBuffers(lastBootstrapData, vr);
-  const activeTool = document.querySelector('#draw-group .btn.active[data-tool]')?.dataset.tool;
-  if (activeTool && activeTool !== 'cursor') {
-    try { chart.drawings.startTool(activeTool); } catch {}
-  }
+  syncPaneControls();
+  if (paneKey === 'legend') return;
+  await rebuildChartPreservingView();
 }
 
 document.querySelectorAll('#theme-group .btn').forEach((btn) => {
@@ -1373,8 +1438,15 @@ document.querySelectorAll('#theme-group .btn').forEach((btn) => {
   });
 });
 
+document.querySelectorAll('#pane-group .btn[data-pane]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    togglePane(btn.dataset.pane).catch((e) => console.warn('pane toggle err:', e));
+  });
+});
+
 function initLabChrome() {
   syncThemeButtons();
+  syncPaneControls();
   document.querySelectorAll('.roll').forEach((el) => {
     const text = el.textContent.trim();
     const host = el.closest('a, button');

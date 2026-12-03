@@ -531,6 +531,16 @@ button:hover .roll .ch,
   color: var(--active-btn-ink);
 }
 
+#pane-group .btn.active {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 3px rgba(13, 14, 19, 0.14);
+}
+
+.is-hidden {
+  display: none !important;
+}
+
 /* ---------- Main Terminal Stage ---------- */
 .stage {
   display: grid;
