@@ -70,6 +70,11 @@ let largePrintCount = 0;
 
 const $ = (id) => document.getElementById(id);
 
+const ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
+function esc(s) {
+  return String(s).replace(/[&<>"]/g, (c) => ESC_MAP[c]);
+}
+
 function fmtPx(px) {
   if (!Number.isFinite(px)) return '--';
   if (px >= 1000) return `$${px.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -209,9 +214,97 @@ function buildSrLayerCommands(ctx) {
   return cmds;
 }
 
+function renderLevelsMatrix(levels) {
+  const noteEl = $('levels-regime-note');
+  const metaEl = $('levels-vpvr-meta');
+  const gridEl = $('levels-matrix');
+  if (!gridEl) return;
+
+  if (!levels) {
+    if (noteEl) noteEl.textContent = '載入 730D 結構實量與即時波動結構中…';
+    if (metaEl) metaEl.textContent = '--';
+    gridEl.innerHTML = '';
+    return;
+  }
+
+  if (noteEl) noteEl.textContent = levels.regimeNote || '--';
+  if (metaEl) {
+    const sign = Number(levels.ema50DistPct || 0) >= 0 ? '+' : '';
+    metaEl.textContent = `${levels.vpvrSource || '--'} · ATR1D ${fmtPx(levels.atr1d)} · EMA50 ${fmtPx(levels.ema50)} (${sign}${Number(levels.ema50DistPct || 0).toFixed(2)}%)`;
+  }
+
+  const cards = [];
+  const ress = Array.isArray(levels.resistances) ? [...levels.resistances].reverse() : [];
+  for (const r of ress) {
+    const dist = Number(r.distPct || 0);
+    cards.push(`
+      <article class="lvl-card">
+        <div class="lvl-top">
+          <span class="lvl-kind lvl-kind--res">${esc(r.label)} · 壓力</span>
+          <span class="lvl-score">${Number(r.score || 0)}/100</span>
+        </div>
+        <div class="lvl-mid">${esc(fmtPx(r.mid))}</div>
+        <div class="lvl-range">${esc(fmtPx(r.lo))} – ${esc(fmtPx(r.hi))} · <strong class="neg">${dist >= 0 ? '+' : ''}${dist.toFixed(2)}%</strong></div>
+        <div class="lvl-tags">${(r.tags || []).map((t) => `<span class="lvl-tag">${esc(t)}</span>`).join('')}</div>
+      </article>
+    `);
+  }
+
+  const sups = Array.isArray(levels.supports) ? levels.supports : [];
+  for (const s of sups) {
+    const dist = Number(s.distPct || 0);
+    cards.push(`
+      <article class="lvl-card">
+        <div class="lvl-top">
+          <span class="lvl-kind lvl-kind--sup">${esc(s.label)} · 支撐</span>
+          <span class="lvl-score">${Number(s.score || 0)}/100</span>
+        </div>
+        <div class="lvl-mid">${esc(fmtPx(s.mid))}</div>
+        <div class="lvl-range">${esc(fmtPx(s.lo))} – ${esc(fmtPx(s.hi))} · <strong class="pos">${dist >= 0 ? '+' : ''}${dist.toFixed(2)}%</strong></div>
+        <div class="lvl-tags">${(s.tags || []).map((t) => `<span class="lvl-tag ${t === '前低防掃針' ? 'lvl-tag--warn' : ''}">${esc(t)}</span>`).join('')}</div>
+      </article>
+    `);
+  }
+
+  if (levels.lvn && Number.isFinite(levels.lvn.lo)) {
+    const l = levels.lvn;
+    const dist = Number(l.distPct || 0);
+    cards.push(`
+      <article class="lvl-card">
+        <div class="lvl-top">
+          <span class="lvl-kind lvl-kind--lvn">LVN 真空帶</span>
+          <span class="lvl-score">${Number(l.bins || 0)} bins</span>
+        </div>
+        <div class="lvl-mid">${esc(fmtPx(l.lo))} – ${esc(fmtPx(l.hi))}</div>
+        <div class="lvl-range">中心 ${esc(fmtPx(l.mid))} · <strong>${dist >= 0 ? '+' : ''}${dist.toFixed(2)}%</strong></div>
+        <div class="lvl-tags"><span class="lvl-tag lvl-tag--warn">${esc(l.note || '低量加速區')}</span></div>
+      </article>
+    `);
+  }
+
+  if (levels.tacticalAbsorption && Number.isFinite(levels.tacticalAbsorption.price)) {
+    const ta = levels.tacticalAbsorption;
+    const dist = Number(ta.distPct || 0);
+    cards.push(`
+      <article class="lvl-card">
+        <div class="lvl-top">
+          <span class="lvl-kind lvl-kind--abs">1H 吸籌共振</span>
+          <span class="lvl-score">強度 ${Number(ta.strength || 0).toFixed(2)}</span>
+        </div>
+        <div class="lvl-mid">${esc(fmtPx(ta.price))}</div>
+        <div class="lvl-range">${ta.side === 'support' ? '下方承接' : '上方換手'} · <strong>${dist >= 0 ? '+' : ''}${dist.toFixed(2)}%</strong></div>
+        <div class="lvl-tags"><span class="lvl-tag">${esc(ta.note || '1H 被動買單吸籌共振點')}</span></div>
+      </article>
+    `);
+  }
+
+  gridEl.innerHTML = cards.join('');
+}
+
 function renderLevels(levels) {
   clearSR();
   updateRegimeHeader(levels);
+  renderLevelsMatrix(levels);
   if (chart && srLayerId !== null) {
     try { chart.invalidateLayer(srLayerId); } catch {}
   }
@@ -434,7 +527,7 @@ function pushTape(venue, isSell, price, qty, tsMs = Date.now()) {
     const badgeCls = r.venue === 'HL' ? 'badge-hl' : r.venue === 'PERP' ? 'badge-perp' : 'badge-spot';
     return `
       <div class="tape-row">
-        <span style="color:var(--muted)">${r.ts}</span>
+        <span style="color:var(--ink-2)">${r.ts}</span>
         <span class="badge ${badgeCls}">${r.venue}</span>
         <span class="${r.isSell ? 'neg' : 'pos'}" style="font-weight:700">${r.isSell ? 'SELL' : 'BUY'}</span>
         <span>${fmtPx(r.price)}</span>
@@ -946,7 +1039,7 @@ async function bootSession() {
   closeSocketsAndTimers();
 
   const threshK = ((SYM_CFG[curSymbol]?.tapeMin || 50_000) / 1000).toFixed(0);
-  $('tape-title').textContent = `即時大單 Tape (≥ $${threshK}k)`;
+  $('tape-title').textContent = `( Tape ≥ $${threshK}k )`;
 
   const key = `${curSymbol}:${curInterval}:${curMode}`;
   const hit = clientCache.get(key);
@@ -1077,6 +1170,67 @@ $('btn-undo').addEventListener('click', () => {
 $('btn-fit').addEventListener('click', () => {
   if (chart) chart.fitContent();
 });
+
+function initLabChrome() {
+  document.querySelectorAll('.roll').forEach((el) => {
+    const text = el.textContent.trim();
+    const host = el.closest('a, button');
+    if (host && !host.getAttribute('aria-label') && host.textContent.trim() === text) {
+      host.setAttribute('aria-label', text);
+    }
+    el.setAttribute('aria-hidden', 'true');
+    el.innerHTML = [...text]
+      .map((c, i) => {
+        const ch = c === ' ' ? '\u00a0' : c;
+        return `<span class="ch" data-c="${esc(ch)}" style="--i:${i}">${esc(ch)}</span>`;
+      })
+      .join('');
+  });
+
+  const menuBtn = document.querySelector('.js-menu');
+  const menu = $('menu');
+  if (menuBtn && menu) {
+    const setMenu = (open) => {
+      menu.classList.toggle('is-open', open);
+      menuBtn.setAttribute('aria-expanded', String(open));
+    };
+    menuBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setMenu(!menu.classList.contains('is-open'));
+    });
+    document.addEventListener('click', (e) => {
+      if (!menu.contains(e.target)) setMenu(false);
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') setMenu(false);
+    });
+  }
+
+  const clockEl = document.querySelector('.js-clock');
+  if (clockEl) {
+    const fmt = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Taipei',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    });
+    const tick = () => {
+      clockEl.textContent = `${fmt.format(new Date())} GMT+8`;
+    };
+    tick();
+    setInterval(tick, 1000);
+  }
+
+  const topBtn = document.querySelector('.js-top');
+  if (topBtn) {
+    topBtn.addEventListener('click', () => {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  }
+}
+
+initLabChrome();
 
 bootSession().catch((e) => {
   console.error('OrderFlow WASM boot failed:', e);
