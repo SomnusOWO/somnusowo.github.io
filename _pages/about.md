@@ -11,14 +11,14 @@ redirect_from:
   <dt>Name</dt>      <dd>Yu You-Jie (Somnus)</dd>
   <dt>Major</dt>     <dd>Materials Science and Engineering, Year 2</dd>
   <dt>School</dt>    <dd>National Yang Ming Chiao Tung University (NYCU), Taiwan</dd>
-  <dt>Team</dt>      <dd>NYCU Vulpes Racing</dd>
+  <dt>Past team</dt> <dd>NYCU Vulpes Racing (2025 to Aug 2026)</dd>
   <dt>Status</dt>    <dd>Learning, building, and taking notes</dd>
 </dl>
 
 Who Am I?
 ======
 - Year 2 **Materials Science and Engineering** student @ National Yang Ming Chiao Tung University, Taiwan
-- **NYCU Vulpes Racing** Team Member
+- Former **NYCU Vulpes Racing** Team Member (2025 to Aug 2026)
 - Rhythm Gamer (Chunithm, OSU!, SDVX)
 
 Interests

@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Somnus · Lab</title>
+  <meta name="description" content="Somnus (Yu You-Jie): MSE undergrad at NYCU building ray tracers, quant research pipelines and Android games." />
+  <link rel="icon" href="/images/favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="lab.css" />
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+      "lenis": "https://cdn.jsdelivr.net/npm/lenis@1.1.18/dist/lenis.mjs"
+    }
+  }
+  </script>
+</head>
+<body class="is-loading">
+
+  <!-- Preloader -->
+  <div class="loader" aria-hidden="true">
+    <div class="loader__word">
+      <span>S</span><span>O</span><span>M</span><span>N</span><span>U</span><span>S</span>
+    </div>
+    <div class="loader__count"><span class="js-count">000</span></div>
+  </div>
+
+  <!-- Cursor -->
+  <div class="cursor" aria-hidden="true"><span class="cursor__label"></span></div>
+
+  <!-- Header -->
+  <a class="logo" href="/" aria-label="Back to main site">SOMNUS</a>
+  <header class="header">
+    <span aria-hidden="true"></span>
+    <p class="header__intro reveal-words">
+      Materials science student building fast, verifiable software: from ray tracers to trading systems
+    </p>
+    <div class="header__actions">
+      <button class="pill pill--round js-motion" aria-label="Toggle motion" title="Toggle motion"><span class="motion-bar"></span></button>
+      <a class="pill pill--dark" href="mailto:jieyou.1107@gmail.com"><span class="roll">Let's talk</span><i class="dot"></i></a>
+      <button class="pill pill--light js-menu" aria-expanded="false" aria-controls="menu"><span class="roll">Menu</span><i class="dots"><b></b><b></b></i></button>
+      <nav class="menu" id="menu" aria-label="Site">
+        <a href="/"><span class="roll">Home</span></a>
+        <a href="/portfolio/"><span class="roll">Projects</span></a>
+        <a href="/notes/"><span class="roll">Notes</span></a>
+        <a href="/year-archive/"><span class="roll">Blog</span></a>
+        <a href="/cv/"><span class="roll">CV</span></a>
+        <div class="menu__foot">
+          <a href="https://github.com/SomnusOWO" target="_blank" rel="noopener">GitHub ↗</a>
+          <a href="https://hackmd.io/@qc7VEsZxQpmDnUJnV2te_A" target="_blank" rel="noopener">HackMD ↗</a>
+        </div>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <!-- Hero -->
+    <section class="hero">
+      <div class="hero__card" data-cursor="drag">
+        <canvas class="hero__canvas" aria-label="Interactive cluster of glossy octahedral jacks"></canvas>
+        <div class="hero__fallback">SOMNUS</div>
+        <div class="hero__tag">
+          <span>( 6-fold coordination )</span>
+          <span>Move / drag to disturb the cluster</span>
+        </div>
+      </div>
+      <div class="crosses">
+        <i>+</i><i>+</i><span>Scroll to explore</span><i>+</i><i>+</i>
+      </div>
+    </section>
+
+    <!-- About -->
+    <section class="about wrap">
+      <div class="about__label label">( About )</div>
+      <div class="about__body">
+        <h2 class="about__lead reveal-words">
+          Materials, machines and markets. I study Materials Science &amp; Engineering at NYCU and spend the rest of my time building things that have to be right: parallel renderers, statistically audited research pipelines and games made without a single image file.
+        </h2>
+        <a class="pill pill--dark pill--lg" href="/cv/"><span class="roll">Read my CV</span><i class="dot"></i></a>
+      </div>
+      <dl class="spec">
+        <div><dt>Name</dt><dd>Yu You-Jie (Somnus)</dd></div>
+        <div><dt>Major</dt><dd>MSE, Year 2</dd></div>
+        <div><dt>School</dt><dd>NYCU, Taiwan</dd></div>
+        <div><dt>Past team</dt><dd>NYCU Vulpes Racing</dd></div>
+      </dl>
+    </section>
+
+    <!-- Reel-style card -->
+    <section class="reel">
+      <div class="crosses crosses--top"><i>+</i><i>+</i><i>+</i><i>+</i><i>+</i></div>
+      <a class="reel__card" aria-label="See my code on GitHub" href="https://github.com/SomnusOWO" target="_blank" rel="noopener" data-cursor="open">
+        <canvas class="reel__canvas" aria-hidden="true"></canvas>
+        <div class="reel__title">
+          <span class="roll roll--big">See</span>
+          <span class="reel__btn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8" fill="none" stroke="currentColor" stroke-width="2.2"/></svg></span>
+          <span class="roll roll--big">Code</span>
+        </div>
+        <div class="reel__caption">
+          <span>Grain growth · animated Voronoi microstructure</span>
+          <span>github.com/SomnusOWO</span>
+        </div>
+      </a>
+      <div class="crosses crosses--bottom"><i>+</i><i>+</i><i>+</i><i>+</i><i>+</i></div>
+    </section>
+
+    <!-- Numbers -->
+    <section class="numbers wrap">
+      <div class="label">( In numbers )</div>
+      <ul class="numbers__list">
+        <li><b class="js-num" data-to="10" data-suffix="×">0</b><span>faster 12-thread render after OpenMP &amp; RNG fixes</span></li>
+        <li><b class="js-num" data-to="19.41" data-dec="2" data-suffix="×">0</b><span>BVH speedup restored by an out-of-bounds fix</span></li>
+        <li><b class="js-num" data-to="1054">0</b><span>backtest trades matched exactly in causality reruns</span></li>
+        <li><b class="js-num" data-to="16">0</b><span>parallel verification checks in about 2 seconds</span></li>
+      </ul>
+    </section>
+
+    <!-- Work -->
+    <section class="work wrap" id="work">
+      <div class="work__head">
+        <h2 class="work__title reveal-words">Featured Work</h2>
+        <p class="work__sub label">A selection of systems, tools and<br />experiments built between 2025 and 2026.</p>
+      </div>
+      <div class="work__grid js-work"></div>
+    </section>
+
+    <!-- Marquee -->
+    <section class="marquee" aria-label="Interests">
+      <div class="marquee__track">
+        <span>Materials Science</span><i>✦</i><span>Vehicle Engineering</span><i>✦</i><span>Formula Student</span><i>✦</i><span>Quantitative Research</span><i>✦</i><span>Systems &amp; Performance</span><i>✦</i><span>Rhythm Games</span><i>✦</i>
+      </div>
+    </section>
+
+    <section class="tools wrap">
+      <div class="label">( Toolbox )</div>
+      <ul class="tools__list">
+        <li>Python</li><li>Kotlin</li><li>C++ / OpenMP</li><li>NumPy / pandas</li><li>Jetpack Compose</li><li>SQLite</li><li>Git / GitHub</li><li>pytest · ruff · mypy</li><li>LaTeX / MathJax</li>
+      </ul>
+      <blockquote class="tools__quote">
+        <span class="eq">ΔG = ΔH − TΔS</span>
+        <span>Everything in materials science eventually comes back to this line.</span>
+      </blockquote>
+    </section>
+  </main>
+
+  <!-- Footer -->
+  <footer class="footer">
+    <div class="footer__inner wrap">
+      <div class="footer__top">
+        <h2 class="footer__cta reveal-words">Let's build something that has to be right.</h2>
+        <a class="footer__mail" href="mailto:jieyou.1107@gmail.com"><span class="roll">jieyou.1107@gmail.com</span></a>
+      </div>
+      <div class="footer__cols">
+        <div>
+          <div class="label">Elsewhere</div>
+          <a href="https://github.com/SomnusOWO" target="_blank" rel="noopener"><span class="roll">GitHub</span></a>
+          <a href="https://instagram.com/Somnus_owo" target="_blank" rel="noopener"><span class="roll">Instagram</span></a>
+          <a href="https://x.com/Somnus_07" target="_blank" rel="noopener"><span class="roll">X / Twitter</span></a>
+          <a href="https://steamcommunity.com/id/Somnus_1107" target="_blank" rel="noopener"><span class="roll">Steam</span></a>
+          <a href="https://hackmd.io/@qc7VEsZxQpmDnUJnV2te_A" target="_blank" rel="noopener"><span class="roll">HackMD</span></a>
+        </div>
+        <div>
+          <div class="label">Site</div>
+          <a href="/"><span class="roll">Home</span></a>
+          <a href="/portfolio/"><span class="roll">Projects</span></a>
+          <a href="/notes/"><span class="roll">Notes</span></a>
+          <a href="/cv/"><span class="roll">CV</span></a>
+        </div>
+        <div>
+          <div class="label">Based in</div>
+          <p>Hsinchu, Taiwan</p>
+          <p class="js-clock">--:--:-- GMT+8</p>
+        </div>
+        <div class="footer__top-btn">
+          <button class="pill pill--light js-top"><span class="roll">Back to top</span><i class="dot"></i></button>
+        </div>
+      </div>
+      <div class="footer__word" aria-hidden="true">SOMNUS</div>
+      <div class="footer__bottom">
+        <span>© 2026 Yu You-Jie</span>
+        <span>Layout &amp; motion inspired by <a href="https://lusion.co" target="_blank" rel="noopener">Lusion</a>. All code and visuals original.</span>
+      </div>
+    </div>
+  </footer>
+
+  <script type="module" src="lab.js"></script>
+</body>
+</html>

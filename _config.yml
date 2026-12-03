@@ -183,10 +183,12 @@ exclude:
   - LICENSE
   - local
   - log
+  - Makefile
   - node_modules
   - package.json*
   - Rakefile
   - README
+  - scripts
   - tmp
   - vendor
 keep_files:

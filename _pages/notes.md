@@ -8,15 +8,6 @@ author_profile: true
 Lecture notes and study summaries. Most of them live on
 [HackMD](https://hackmd.io/@qc7VEsZxQpmDnUJnV2te_A).
 
-Course Notes
-======
-<!-- Add a row per course; link each to its HackMD note -->
-| Course | Semester | Link |
-| ------ | -------- | ---- |
-| Calculus (I) | 2025 Fall | [HackMD](https://hackmd.io/@qc7VEsZxQpmDnUJnV2te_A) |
-| General Physics (I) | 2025 Fall | [HackMD](https://hackmd.io/@qc7VEsZxQpmDnUJnV2te_A) |
-| General Chemistry (I) | 2025 Fall | [HackMD](https://hackmd.io/@qc7VEsZxQpmDnUJnV2te_A) |
-
 Writing Notes on This Site
 ======
 This site supports LaTeX math (MathJax), code highlighting, and a few

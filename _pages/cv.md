@@ -23,7 +23,7 @@ Experience &amp; Extracurriculars
 ======
 <div class="timeline timeline--person">
   <div class="tl-item">
-    <span class="tl-date">2025 to Present</span>
+    <span class="tl-date">2025 to Aug 2026</span>
     <p class="tl-title">Team Member, NYCU Vulpes Racing</p>
     <p>Student Formula team at NYCU.<!-- TODO: add your sub-team (e.g. chassis / powertrain / aero / composites) and key contributions --></p>
   </div>
