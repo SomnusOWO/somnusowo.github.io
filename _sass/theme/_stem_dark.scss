@@ -1,0 +1,83 @@
+/* ==========================================================================
+   Hallmark Console skin (dark: graphite)
+   Reference: https://github.com/Nutlope/hallmark (themes/console.md)
+   ========================================================================== */
+
+/* Keep Sass compatibility variables aligned with light theme */
+$primary-color              : #9e6006;
+$dark-primary-color         : mix(#000, $primary-color, 35%);
+$darker-primary-color       : mix(#000, $primary-color, 55%);
+$light-primary-color        : mix(#fff, $primary-color, 30%);
+
+$background                 : #f9f8f4;
+$background-light           : #f0eee9;
+$background-lighter         : #e6e3dd;
+$text                       : #191410;
+$text-light                 : #5c5751;
+$link                       : #1a5db4;
+$link-dark                  : #104287;
+$link-light                 : #1a5db4;
+$footer                     : #e6e3dd;
+$border                     : #d4d0c8;
+
+$danger-color               : #a83226;
+$info-color                 : #1a5db4;
+$notice-color               : #5c5751;
+$success-color              : #1e6e3d;
+$warning-color              : #9e6006;
+
+$border-radius              : 6px;
+$box-shadow                 : none;
+$global-transition          : color 120ms cubic-bezier(0.16, 1, 0.3, 1), background-color 120ms cubic-bezier(0.16, 1, 0.3, 1), border-color 120ms cubic-bezier(0.16, 1, 0.3, 1), opacity 120ms cubic-bezier(0.16, 1, 0.3, 1);
+$masthead-height            : 76px;
+$navicon-width              : 28px;
+$navicon-height             : 3px;
+$sidebar-link-max-width     : 250px;
+$sidebar-screen-min-width   : 1024px;
+
+html[data-theme="dark"] {
+    color-scheme: dark;
+
+    /* Console graphite palette (OKLCH) */
+    --color-paper: oklch(17% 0.008 250);
+    --color-paper-2: oklch(21% 0.009 250);
+    --color-paper-3: oklch(13.5% 0.007 250);
+    --color-ink: oklch(95% 0.005 250);
+    --color-ink-2: oklch(83% 0.008 250);
+    --color-muted: oklch(71% 0.010 250);
+    --color-rule: oklch(31% 0.010 250);
+    --color-rule-2: oklch(42% 0.012 250);
+    --color-accent: oklch(82% 0.15 80);
+    --color-accent-ink: oklch(18% 0.04 75);
+    --color-accent-soft: oklch(29% 0.05 80);
+    --color-focus: oklch(82% 0.15 80);
+    --color-cool: oklch(77% 0.12 245);
+    --color-cool-hover: oklch(85% 0.10 245);
+    --color-cool-soft: oklch(29% 0.05 245);
+    --color-ok: oklch(76% 0.15 150);
+    --color-ok-soft: oklch(24.5% 0.03 150);
+    --color-bad: oklch(70% 0.17 25);
+    --color-bad-soft: oklch(24.5% 0.035 25);
+
+    /* Dark surface hairline ring tokens (no drop shadow on dark) */
+    --surface-shadow: inset 0 1px 0 oklch(95% 0.005 250 / 0.04);
+    --surface-shadow-hover: inset 0 1px 0 oklch(95% 0.005 250 / 0.08);
+
+    /* AcademicPages bridge tokens */
+    --global-base-color                 : var(--color-paper);
+    --global-bg-color                   : var(--color-paper);
+    --global-footer-bg-color            : var(--color-paper-3);
+    --global-border-color               : var(--color-rule);
+    --global-dark-border-color          : var(--color-rule-2);
+    --global-code-background-color      : var(--color-paper-3);
+    --global-code-text-color            : var(--color-ink);
+    --global-fig-caption-color          : var(--color-muted);
+    --global-link-color                 : var(--color-cool);
+    --global-link-color-hover           : var(--color-cool-hover);
+    --global-link-color-visited         : var(--color-cool);
+    --global-masthead-link-color        : var(--color-ink-2);
+    --global-masthead-link-color-hover  : var(--color-ink);
+    --global-text-color                 : var(--color-ink-2);
+    --global-text-color-light           : var(--color-muted);
+    --global-thead-color                : var(--color-paper-2);
+}

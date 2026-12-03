@@ -16,4 +16,19 @@
     await mermaid.run({querySelector:'code.language-mermaid'});
 </script>
 
+<!-- Keyboard support (Enter / Space) for theme toggle link -->
+<script>
+  (function () {
+    var btn = document.querySelector("#theme-toggle a");
+    if (btn) {
+      btn.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          btn.click();
+        }
+      });
+    }
+  })();
+</script>
+
 <!-- end custom footer snippets -->

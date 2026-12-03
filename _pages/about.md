@@ -6,12 +6,50 @@ redirect_from:
   - /about/
   - /about.html
 ---
+
+<dl class="spec">
+  <dt>Name</dt>      <dd>Yu You-Jie (Somnus)</dd>
+  <dt>Major</dt>     <dd>Materials Science and Engineering, Year 2</dd>
+  <dt>School</dt>    <dd>National Yang Ming Chiao Tung University (NYCU), Taiwan</dd>
+  <dt>Team</dt>      <dd>NYCU Vulpes Racing</dd>
+  <dt>Status</dt>    <dd>Learning, building, and taking notes</dd>
+</dl>
+
 Who Am I?
 ======
-- Year 1 Material Science and Engineering student @ National Yang Ming Chiao Tung University, Taiwan
+- Year 2 **Materials Science and Engineering** student @ National Yang Ming Chiao Tung University, Taiwan
+- **NYCU Vulpes Racing** Team Member
 - Rhythm Gamer (Chunithm, OSU!, SDVX)
-- NYCU Vulpes Racing Team Member
+
+Interests
+======
+<div class="chips">
+  <span class="chip">Materials Science</span>
+  <span class="chip">Vehicle Engineering</span>
+  <span class="chip">Formula Student</span>
+  <span class="chip">Quantitative Research</span>
+  <span class="chip">Systems &amp; Performance</span>
+  <span class="chip chip--accent">Rhythm Games</span>
+</div>
+
+<!-- Edit the chips below to match the tools you actually use -->
+Toolbox
+======
+<div class="chips">
+  <span class="chip">Python</span>
+  <span class="chip">Kotlin</span>
+  <span class="chip">C++ / OpenMP</span>
+  <span class="chip">NumPy / pandas</span>
+  <span class="chip">Jetpack Compose</span>
+  <span class="chip">SQLite</span>
+  <span class="chip">Git / GitHub</span>
+  <span class="chip">HackMD</span>
+</div>
 
 Academic
 ======
-- [HackMd](https://hackmd.io/@qc7VEsZxQpmDnUJnV2te_A) for summarizing lecture notes.
+- [HackMD](https://hackmd.io/@qc7VEsZxQpmDnUJnV2te_A) for summarizing lecture notes. More in [Notes](/notes/).
+
+> $$\Delta G = \Delta H - T\,\Delta S$$
+> 
+> Everything in materials science eventually comes back to this line.

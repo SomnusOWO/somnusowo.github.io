@@ -1,5 +1,6 @@
 ---
 ---
+/* Hallmark · redesign: restyle · scope: site (/, /cv/, /notes/, /portfolio/, /year-archive/) · genre: modern-minimal · theme: Console · console: paper (light) + graphite (dark) · modes: light+dark · v2.0.0 */
 
 /*
  * This file controls what is imported from /_sass
@@ -36,6 +37,7 @@
     "layout/archive",
     "layout/sidebar",
     "layout/json_cv",
+    {% if site.site_theme == "stem" %}"layout/stem",{% endif %}
 
     "vendor/font-awesome/fontawesome",
     "vendor/font-awesome/solid",
