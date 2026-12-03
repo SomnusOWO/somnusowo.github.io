@@ -1,5 +1,5 @@
 import init, { FerroChart } from './wasm/ferrochart_wasm.js';
-import { computeLevels } from './levels.js?v=10';
+import { computeLevels } from './levels.js?v=11';
 import {
   INTERVAL_MS,
   SYM_CFG,
@@ -8,7 +8,7 @@ import {
   pollBinanceFuturesLive,
   pollBinanceOiOnly,
   refreshLevelInputs,
-} from './data.js?v=10';
+} from './data.js?v=11';
 
 const reduceMotion = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -1541,16 +1541,23 @@ function renderChartBuffers(data, restoreRange = null) {
   syncOverlayIndicator(curInterval);
   renderLevels(lastLevels);
 
-  if (restoreRange && Number.isFinite(restoreRange.from) && Number.isFinite(restoreRange.to)) {
+  const dr = chart.dataRange();
+  const canRestore =
+    restoreRange &&
+    Number.isFinite(restoreRange.from) &&
+    Number.isFinite(restoreRange.to) &&
+    (!dr ||
+      !Number.isFinite(dr.from) ||
+      !Number.isFinite(dr.to) ||
+      (restoreRange.to >= dr.from + 5 && restoreRange.from <= dr.to - 5));
+
+  if (canRestore) {
     chart.setVisibleLogicalRange(restoreRange.from, restoreRange.to);
+  } else if (dr && Number.isFinite(dr.from) && Number.isFinite(dr.to)) {
+    const visCount = Math.min(dr.to - dr.from + 1, lastInitialVisibleCount);
+    chart.setVisibleLogicalRange(dr.to - visCount - 1, dr.to + 12);
   } else {
-    const dr = chart.dataRange();
-    if (dr && Number.isFinite(dr.from) && Number.isFinite(dr.to)) {
-      const visCount = Math.min(dr.to - dr.from + 1, lastInitialVisibleCount);
-      chart.setVisibleLogicalRange(dr.to - visCount - 1, dr.to + 12);
-    } else {
-      chart.scrollToRealtime();
-    }
+    chart.scrollToRealtime();
   }
   requestAnimationFrame(() => setChartFading(false));
 }
@@ -1689,7 +1696,9 @@ async function bootSession() {
 
   if (hit) {
     setChartFading(true);
-    await Promise.all([ensureChart(curInterval), reduceMotion ? Promise.resolve() : waitMs(160)]);
+    if (!reduceMotion) await waitMs(160);
+    if (mySeq !== sessionSeq) return;
+    await ensureChart(curInterval);
     if (mySeq !== sessionSeq) return;
     applyBootstrapData(hit.data, mySeq);
     window.__lastSwitchMs = Number((performance.now() - tClick).toFixed(2));
@@ -1898,7 +1907,9 @@ async function rebuildChartPreservingView() {
     vr = chart ? chart.visibleLogicalRange() : null;
   } catch {}
   setChartFading(true);
-  await Promise.all([ensureChart(curInterval), reduceMotion ? Promise.resolve() : waitMs(160)]);
+  if (!reduceMotion) await waitMs(160);
+  if (mySeq !== rebuildSeq) return;
+  await ensureChart(curInterval);
   if (mySeq !== rebuildSeq) return;
 
   renderChartBuffers(lastBootstrapData, vr);

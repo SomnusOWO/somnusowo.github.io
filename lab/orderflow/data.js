@@ -1,7 +1,7 @@
 // Hybrid Dual-Source (Hyperliquid + Binance Futures/Vision) data engine & DOM persistence.
 // Pure ES module safe for both browser execution and Node.js testing.
 
-import { computeLevels, roundPx } from './levels.js?v=10';
+import { computeLevels, roundPx } from './levels.js?v=11';
 
 export const INTERVAL_MS = {
   '1m': 60_000,
