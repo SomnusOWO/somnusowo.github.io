@@ -162,49 +162,118 @@ function drawFlappy(ctx, w, h, t) {
 }
 
 /* ---------------- 3. Copy trading: lead / follow price lines ---------------- */
-const PRICE = walk(5, 4000, 2.2, 0.01);
-function drawCopy(ctx, w, h, t) {
-  ctx.fillStyle = '#e9ebf7'; ctx.fillRect(0, 0, w, h);
-  ctx.strokeStyle = 'rgba(13,14,19,0.08)'; ctx.lineWidth = 1;
+const PRICE = (() => {
+  let cur = walk(5, 4000, 1.8, 0.008);
+  for (let pass = 0; pass < 3; pass++) {
+    const next = cur.slice();
+    for (let i = 1; i < cur.length - 1; i++) {
+      next[i] = 0.25 * cur[i - 1] + 0.5 * cur[i] + 0.25 * cur[i + 1];
+    }
+    cur = next;
+  }
+  return cur;
+})();
+
+function drawCopy(ctx, w, h, t, state) {
+  ctx.fillStyle = '#e9ebf7';
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = 'rgba(13,14,19,0.08)';
+  ctx.lineWidth = 1;
   for (let x = 0; x < w; x += w / 12) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
   for (let y = 0; y < h; y += h / 8) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
 
-  const N = 140, LAG = 4;
-  const startF = (t * 9) % (PRICE.length - N - LAG - 2);
+  const N = 68, LAG = 3, baseIdx = 2;
+  const maxSpan = PRICE.length - N - LAG - baseIdx - 3;
+  const startF = baseIdx + ((t * 3.2) % maxSpan);
   const start = Math.floor(startF), frac = startF - start;
-  const val = (i, lag) => { const a = PRICE[start + i + LAG - lag], b = PRICE[start + i + 1 + LAG - lag]; return a + (b - a) * frac; };
-  let lo = Infinity, hi = -Infinity;
-  for (let i = 0; i < N; i++) { const v = val(i, 0); lo = Math.min(lo, v); hi = Math.max(hi, v); }
-  const pad = (hi - lo) * 0.25 + 1;
-  const X = (i) => (i / (N - 1)) * w * 0.86 + w * 0.04;
-  const Y = (v) => h * 0.12 + (1 - (v - lo + pad) / (hi - lo + pad * 2)) * h * 0.72;
+
+  let tLo = Infinity, tHi = -Infinity;
+  for (let i = 0; i <= N + LAG; i++) {
+    const v = PRICE[start + i];
+    if (v < tLo) tLo = v;
+    if (v > tHi) tHi = v;
+  }
+  if (state.lo === undefined || Math.abs(tLo - state.lo) > (state.hi - state.lo + 1) * 2.5) {
+    state.lo = tLo;
+    state.hi = tHi;
+  } else {
+    state.lo += (tLo - state.lo) * 0.06;
+    state.hi += (tHi - state.hi) * 0.06;
+  }
+
+  const span = state.hi - state.lo;
+  const pad = span * 0.24 + 0.8;
+  const pillW = Math.max(30, Math.min(44, w * 0.095)), pillH = 18;
+  const plotL = w * 0.04, plotR = w - pillW - w * 0.055;
+  const plotW = Math.max(80, plotR - plotL), step = plotW / (N - 1);
+  const X = (u) => plotL + (u - frac) * step;
+  const Y = (v) => h * 0.14 + (1 - (v - state.lo + pad) / (span + pad * 2)) * h * 0.72;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(plotL, 0, plotW, h);
+  ctx.clip();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
 
   const line = (lag, color, width) => {
-    ctx.strokeStyle = color; ctx.lineWidth = width; ctx.beginPath();
-    for (let i = 0; i < N; i++) { const x = X(i), y = Y(val(i, lag)); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    let px = X(-1), py = Y(PRICE[start - 1 + LAG - lag]);
+    ctx.moveTo(px, py);
+    for (let i = 0; i <= N + 1; i++) {
+      const cx = X(i), cy = Y(PRICE[start + i + LAG - lag]);
+      ctx.quadraticCurveTo(px, py, (px + cx) * 0.5, (py + cy) * 0.5);
+      px = cx;
+      py = cy;
+    }
     ctx.stroke();
   };
   line(LAG, INK, 1.6);
-  line(0, BLUE, 2.4);
+  line(0, BLUE, 2.2);
 
-  // signal / fill markers every 30 source ticks
-  for (let i = 0; i < N - LAG; i++) {
-    if ((start + i) % 30 !== 0) continue;
-    const x1 = X(i), y1 = Y(val(i, 0)), x2 = X(i + LAG), y2 = Y(val(i + LAG, LAG));
-    ctx.setLineDash([3, 4]); ctx.strokeStyle = 'rgba(27,44,242,0.45)'; ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x1, h * 0.9); ctx.stroke(); ctx.setLineDash([]);
-    ctx.fillStyle = BLUE; ctx.beginPath(); ctx.arc(x1, y1, 4.5, 0, TAU); ctx.fill();
-    ctx.fillStyle = '#fff'; ctx.strokeStyle = INK; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x2, y2, 4, 0, TAU); ctx.fill(); ctx.stroke();
-    label(ctx, 'fill', x2 + 8, y2 + 4, INK, 10);
+  // signal / fill markers anchored cleanly to source ticks
+  for (let k = start - LAG; k <= start + N; k++) {
+    if (k < baseIdx || k % 24 !== 0) continue;
+    const x1 = X(k - start), x2 = X(k - start + LAG);
+    if (x2 < plotL - 8 || x1 > plotR - 14) continue;
+    const y = Y(PRICE[k + LAG]);
+    ctx.setLineDash([3, 4]);
+    ctx.strokeStyle = 'rgba(27,44,242,0.38)';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x1, y); ctx.lineTo(x1, h * 0.9); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = BLUE; ctx.beginPath(); ctx.arc(x1, y, 4, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.strokeStyle = INK; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(x2, y, 3.6, 0, TAU); ctx.fill(); ctx.stroke();
+    if (x2 <= plotR - 26) {
+      label(ctx, 'fill', x2 + 7, y < h * 0.28 ? y + 14 : y - 8, INK, 9.5);
+    }
   }
-  // price tags
-  const last = N - 1;
-  [[0, BLUE, 'HL'], [LAG, INK, 'BN']].forEach(([lag, c, name]) => {
-    const y = Y(val(last, lag));
-    ctx.fillStyle = c; ctx.beginPath(); ctx.roundRect(w * 0.905, y - 10, w * 0.07, 20, 10); ctx.fill();
-    label(ctx, name, w * 0.94, y + 4, '#fff', 10, 'center');
+  ctx.restore();
+
+  // non-overlapping right-edge HL / BN price tags
+  const atEdge = (offset) => {
+    const idx = start + N - 1 + offset;
+    return PRICE[idx] + (PRICE[idx + 1] - PRICE[idx]) * frac;
+  };
+  let yHL = clamp(Y(atEdge(LAG)), h * 0.16, h * 0.84);
+  let yBN = clamp(Y(atEdge(0)), h * 0.16, h * 0.84);
+  const minSep = pillH + 4;
+  if (Math.abs(yHL - yBN) < minSep) {
+    const mid = clamp((yHL + yBN) * 0.5, h * 0.16 + minSep * 0.5, h * 0.84 - minSep * 0.5);
+    const hlAbove = yHL <= yBN;
+    yHL = mid + (hlAbove ? -minSep * 0.5 : minSep * 0.5);
+    yBN = mid + (hlAbove ? minSep * 0.5 : -minSep * 0.5);
+  }
+  const pillX = plotR + w * 0.02;
+  [[yHL, BLUE, 'HL'], [yBN, INK, 'BN']].forEach(([py, c, name]) => {
+    ctx.fillStyle = c;
+    ctx.beginPath(); ctx.roundRect(pillX, py - pillH * 0.5, pillW, pillH, pillH * 0.5); ctx.fill();
+    label(ctx, name, pillX + pillW * 0.5, py + 3.5, '#fff', 9.5, 'center');
   });
-  label(ctx, 'hyperliquid → binance  ·  live', w * 0.04, 26, INK);
+  label(ctx, 'hyperliquid → binance  ·  live', plotL, 26, INK);
 }
 
 /* ---------------- 4. Ray tracer: spheres + bucket render ---------------- */
