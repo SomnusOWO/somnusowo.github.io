@@ -58,7 +58,7 @@ export function createHero(canvas) {
         mesh, index: i, scale: s, rad: RADIUS * s,
         pos: new THREE.Vector3(), vel: new THREE.Vector3(),
         quat: new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.random() * 6, Math.random() * 6, Math.random() * 6)),
-        ang: new THREE.Vector3((Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2),
+        ang: new THREE.Vector3(0, 0, 0),
       });
     }
     return mesh;
@@ -67,7 +67,7 @@ export function createHero(canvas) {
   function scatter() {
     for (const b of bodies) {
       const u = Math.random() * Math.PI * 2, v = Math.acos(2 * Math.random() - 1);
-      const d = 18 + Math.random() * 14;
+      const d = 10 + Math.random() * 8;
       b.pos.set(Math.sin(v) * Math.cos(u) * d * 1.6, Math.sin(v) * Math.sin(u) * d, Math.cos(v) * d * 0.5);
       b.vel.set(0, 0, 0);
     }
@@ -77,7 +77,7 @@ export function createHero(canvas) {
   // Pointer state (world-space on the z = 0 plane)
   const pointer = {
     ndc: new THREE.Vector2(9, 9), world: new THREE.Vector3(999, 999, 0), prev: new THREE.Vector3(999, 999, 0),
-    vel: new THREE.Vector3(), active: false, down: false, lastMove: 0,
+    vel: new THREE.Vector3(), active: false, wasActive: false, down: false, lastMove: 0,
   };
   const tmpV = new THREE.Vector3(), tmpN = new THREE.Vector3(), tmpT = new THREE.Vector3();
   const tmpQ = new THREE.Quaternion(), tmpM = new THREE.Matrix4(), tmpS = new THREE.Vector3();
@@ -98,15 +98,21 @@ export function createHero(canvas) {
   canvas.addEventListener('pointerdown', (e) => {
     setNdc(e);
     pointer.down = true;
-    // radial burst from the press point
+    // radial push from the press point
     const p = ndcToWorld(pointer.ndc, new THREE.Vector3());
+    pointer.world.copy(p);
+    pointer.prev.copy(p);
+    pointer.vel.set(0, 0, 0);
+    pointer.wasActive = true;
     for (const b of bodies) {
       tmpN.subVectors(b.pos, p);
       const d = tmpN.length();
-      if (d < 7 && d > 1e-3) {
+      if (d < 6 && d > 1e-3) {
         tmpN.divideScalar(d);
-        b.vel.addScaledVector(tmpN, (7 - d) * 3.2);
-        b.ang.addScaledVector(tmpT.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5), 6);
+        const strength = (6 - d) / 6;
+        b.vel.addScaledVector(tmpN, strength * 5.5);
+        tmpT.set(-tmpN.y, tmpN.x, 0);
+        b.ang.addScaledVector(tmpT, strength * 0.9);
       }
     }
   });
@@ -116,23 +122,11 @@ export function createHero(canvas) {
   // Physics
   let aspect = 1;
   let running = false;
-  const K = 3.4, DAMP = 1.9, RESTITUTION = 0.25;
+  const K = 2.8, DAMP = 3.2, ANG_DAMP = 4.2, RESTITUTION = 0.06, MAX_VEL = 12, MAX_ANG = 1.8, MAX_PTR_VEL = 16;
 
-  function step(dt, time) {
+  function step(dt) {
     const ax = THREE.MathUtils.clamp(aspect * 0.95, 1, 2.6);
     const kx = 1 / (ax * ax), kz = 1.6;
-
-    // pointer target: real pointer, or an idle "ghost" wandering through the cluster
-    const idle = !pointer.active || performance.now() - pointer.lastMove > 2500;
-    if (idle) {
-      pointer.world.set(Math.sin(time * 0.31) * 2.8 * ax, Math.sin(time * 0.47 + 1.3) * 2.2, 0);
-    } else {
-      ndcToWorld(pointer.ndc, pointer.world);
-    }
-    pointer.vel.subVectors(pointer.world, pointer.prev).divideScalar(Math.max(dt, 1e-3));
-    if (pointer.vel.lengthSq() > 4000) pointer.vel.setLength(63); // avoid jumps on enter
-    pointer.prev.copy(pointer.world);
-    const mRad = idle ? 1.6 : pointer.down ? 3.4 : 2.4;
 
     const damp = Math.exp(-DAMP * dt);
     for (const b of bodies) {
@@ -153,7 +147,7 @@ export function createHero(canvas) {
         if (d2 >= min * min || d2 < 1e-8) continue;
         const d = Math.sqrt(d2);
         tmpN.divideScalar(d);
-        const overlap = (min - d) * 0.5;
+        const overlap = (min - d) * 0.45;
         a.pos.addScaledVector(tmpN, -overlap);
         c.pos.addScaledVector(tmpN, overlap);
         tmpV.subVectors(c.vel, a.vel);
@@ -162,41 +156,59 @@ export function createHero(canvas) {
           const imp = (-(1 + RESTITUTION) * rv) / 2;
           a.vel.addScaledVector(tmpN, -imp);
           c.vel.addScaledVector(tmpN, imp);
-          // tangential slip -> spin
-          tmpT.copy(tmpV).addScaledVector(tmpN, -rv);
-          tmpV.crossVectors(tmpN, tmpT).multiplyScalar(0.35);
-          a.ang.sub(tmpV);
-          c.ang.add(tmpV);
+          // tangential slip -> spin only on real impacts
+          if (imp > 0.12) {
+            tmpT.copy(tmpV).addScaledVector(tmpN, -rv);
+            const tSpeed = tmpT.length();
+            if (tSpeed > 0.15) {
+              const spinMag = Math.min(imp * 0.08, 0.12);
+              tmpV.crossVectors(tmpN, tmpT).multiplyScalar(spinMag / tSpeed);
+              a.ang.add(tmpV);
+              c.ang.add(tmpV);
+            }
+          }
         }
       }
     }
 
     // pointer collider
-    for (const b of bodies) {
-      tmpN.subVectors(b.pos, pointer.world);
-      const min = mRad + b.rad;
-      const d2 = tmpN.lengthSq();
-      if (d2 >= min * min || d2 < 1e-8) continue;
-      const d = Math.sqrt(d2);
-      tmpN.divideScalar(d);
-      const overlap = min - d;
-      b.pos.addScaledVector(tmpN, overlap * 0.55);
-      b.vel.addScaledVector(tmpN, overlap * 5);
-      b.vel.addScaledVector(pointer.vel, 0.06);
-      tmpV.crossVectors(tmpN, pointer.vel).multiplyScalar(-0.03);
-      b.ang.add(tmpV);
+    if (pointer.active) {
+      const mRad = pointer.down ? 3.2 : 2.3;
+      for (const b of bodies) {
+        tmpN.subVectors(b.pos, pointer.world);
+        const min = mRad + b.rad;
+        const d2 = tmpN.lengthSq();
+        if (d2 >= min * min || d2 < 1e-8) continue;
+        const d = Math.sqrt(d2);
+        tmpN.divideScalar(d);
+        const overlap = min - d;
+        b.pos.addScaledVector(tmpN, overlap * 0.45);
+        tmpV.subVectors(b.vel, pointer.vel);
+        const rv = tmpV.dot(tmpN);
+        if (rv < 0) b.vel.addScaledVector(tmpN, -rv * 0.85);
+        b.vel.addScaledVector(pointer.vel, 1.4 * dt);
+        tmpV.crossVectors(tmpN, pointer.vel).multiplyScalar(-0.45 * dt);
+        b.ang.add(tmpV);
+      }
     }
 
     // integrate
-    const angDamp = Math.exp(-1.1 * dt);
+    const angDamp = Math.exp(-ANG_DAMP * dt);
     for (const b of bodies) {
+      if (b.vel.lengthSq() > MAX_VEL * MAX_VEL) b.vel.setLength(MAX_VEL);
       b.pos.addScaledVector(b.vel, dt);
       b.ang.multiplyScalar(angDamp);
-      const s = b.ang.length();
-      if (s > 1e-5) {
+      let s = b.ang.length();
+      if (s > MAX_ANG) {
+        b.ang.multiplyScalar(MAX_ANG / s);
+        s = MAX_ANG;
+      }
+      if (s > 1e-4) {
         tmpV.copy(b.ang).divideScalar(s);
         tmpQ.setFromAxisAngle(tmpV, s * dt);
-        b.quat.premultiply(tmpQ);
+        b.quat.premultiply(tmpQ).normalize();
+      } else {
+        b.ang.set(0, 0, 0);
       }
     }
   }
@@ -233,12 +245,27 @@ export function createHero(canvas) {
     last = now;
     time += dt;
     if (running) {
+      if (pointer.active) {
+        ndcToWorld(pointer.ndc, pointer.world);
+        if (!pointer.wasActive) {
+          pointer.prev.copy(pointer.world);
+          pointer.vel.set(0, 0, 0);
+          pointer.wasActive = true;
+        } else {
+          pointer.vel.subVectors(pointer.world, pointer.prev).divideScalar(Math.max(dt, 1 / 240));
+          if (pointer.vel.lengthSq() > MAX_PTR_VEL * MAX_PTR_VEL) pointer.vel.setLength(MAX_PTR_VEL);
+          pointer.prev.copy(pointer.world);
+        }
+      } else {
+        pointer.wasActive = false;
+        pointer.vel.set(0, 0, 0);
+      }
       const sub = 3;
-      for (let i = 0; i < sub; i++) step(dt / sub, time);
+      for (let i = 0; i < sub; i++) step(dt / sub);
     }
     // gentle parallax + scroll dolly
-    const tx = pointer.active ? pointer.ndc.x * 0.9 : Math.sin(time * 0.2) * 0.5;
-    const ty = pointer.active ? pointer.ndc.y * 0.6 : 0;
+    const tx = pointer.active ? pointer.ndc.x * 0.9 : Math.sin(time * 0.2) * 0.45;
+    const ty = pointer.active ? pointer.ndc.y * 0.6 : Math.sin(time * 0.17) * 0.2;
     camera.position.x += (tx - camera.position.x) * 0.04;
     camera.position.y += (ty - scrollP * 3 - camera.position.y) * 0.08;
     camera.position.z += (baseZ.value + scrollP * 6 - camera.position.z) * 0.08;
