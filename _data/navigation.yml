@@ -20,6 +20,9 @@ main:
   - title: "CV"
     url: /cv/
 
+  - title: "Lab"
+    url: /lab/
+
   # - title: "Publications"
   #   url: /publications/
 
