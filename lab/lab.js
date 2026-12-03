@@ -65,7 +65,7 @@ const webgl = (() => {
   try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch { return false; }
 })();
 const scenesReady = webgl
-  ? Promise.all([import('./hero.js'), import('./reel.js')]).then(([h, r]) => {
+  ? Promise.all([import('./hero.js?v=4'), import('./reel.js')]).then(([h, r]) => {
       hero = h.createHero($('.hero__canvas'));
       reel = r.createReel($('.reel__canvas'), $('.reel__card'));
     }).catch((err) => { console.warn('WebGL scenes failed', err); document.documentElement.classList.add('no-webgl'); })
