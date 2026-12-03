@@ -389,8 +389,68 @@ function drawRacing(ctx, w, h, t) {
   label(ctx, 'formula student', w - 18, h - 18, 'rgba(13,14,19,0.55)', 11, 'right');
 }
 
+/* ---------------- 0. OrderFlow WASM: candles + S/R bands + DOM ---------------- */
+const OF_OHLC = (() => {
+  const r = rng(13); const out = []; let p = 100;
+  for (let i = 0; i < 1200; i++) {
+    const o = p, c = p + (r() - 0.49) * 2.4;
+    const hi = Math.max(o, c) + r() * 1.3, lo = Math.min(o, c) - r() * 1.3;
+    out.push({ o, c, hi, lo }); p = c;
+  }
+  return out;
+})();
+
+function drawOrderflow(ctx, w, h, t) {
+  ctx.fillStyle = INK; ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = 'rgba(255,255,255,0.06)'; ctx.lineWidth = 1;
+  for (let x = 0; x < w; x += w / 10) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
+  for (let y = 0; y < h; y += h / 6) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+
+  const plotW = w * 0.78;
+  // Translucent R1 / S1 / LVN bands spanning chart area
+  ctx.fillStyle = 'rgba(249,115,22,0.14)'; ctx.fillRect(0, h * 0.19, plotW, h * 0.08);
+  ctx.strokeStyle = 'rgba(251,146,60,0.65)'; ctx.setLineDash([4, 4]);
+  ctx.beginPath(); ctx.moveTo(0, h * 0.23); ctx.lineTo(plotW, h * 0.23); ctx.stroke();
+
+  ctx.fillStyle = 'rgba(56,189,248,0.13)'; ctx.fillRect(0, h * 0.56, plotW, h * 0.09);
+  ctx.strokeStyle = 'rgba(56,189,248,0.75)'; ctx.setLineDash([]);
+  ctx.beginPath(); ctx.moveTo(0, h * 0.605); ctx.lineTo(plotW, h * 0.605); ctx.stroke();
+
+  ctx.fillStyle = 'rgba(245,158,11,0.10)'; ctx.fillRect(0, h * 0.71, plotW, h * 0.07);
+
+  const N = 34, sF = (t * 2.5) % (OF_OHLC.length - N - 2), s = Math.floor(sF), fr = sF - s;
+  const cw = (plotW * 0.92) / N, x0 = plotW * 0.03 - fr * cw;
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i <= N; i++) { lo = Math.min(lo, OF_OHLC[s + i].lo); hi = Math.max(hi, OF_OHLC[s + i].hi); }
+  const Y = (v) => h * 0.16 + (1 - (v - lo) / (hi - lo + 1e-6)) * h * 0.62;
+
+  ctx.save(); ctx.beginPath(); ctx.rect(0, 0, plotW, h * 0.84); ctx.clip();
+  for (let i = 0; i <= N; i++) {
+    const k = OF_OHLC[s + i], x = x0 + i * cw + cw / 2, up = k.c >= k.o;
+    ctx.strokeStyle = up ? '#22c55e' : '#ef4444'; ctx.lineWidth = 1.1;
+    ctx.beginPath(); ctx.moveTo(x, Y(k.hi)); ctx.lineTo(x, Y(k.lo)); ctx.stroke();
+    const y1 = Y(Math.max(k.o, k.c)), bh = Math.max(2, Math.abs(Y(k.o) - Y(k.c)));
+    ctx.fillStyle = up ? '#22c55e' : '#ef4444';
+    ctx.fillRect(x - cw * 0.28, y1, cw * 0.56, bh);
+  }
+  ctx.restore();
+
+  // DOM sidebar bars on right edge
+  ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.beginPath(); ctx.moveTo(plotW, 0); ctx.lineTo(plotW, h); ctx.stroke();
+  const rows = 11, rh = (h * 0.72) / rows, ry0 = h * 0.14;
+  for (let r = 0; r < rows; r++) {
+    const bw = (0.25 + 0.65 * Math.abs(Math.sin(t * 0.9 + r * 0.85))) * (w - plotW - 18);
+    ctx.fillStyle = r < 5 ? '#f97316' : '#22c55e';
+    ctx.fillRect(plotW + 8, ry0 + r * rh, bw, Math.max(4, rh * 0.6));
+  }
+
+  label(ctx, 'hyperliquid + binance  ·  wasm', 18, 28, 'rgba(255,255,255,0.82)');
+  label(ctx, 'live terminal', w - 18, h - 18, '#8f9aff', 11, 'right');
+}
+
 /* ---------------- Data ---------------- */
 export const projects = [
+  { title: 'OrderFlow WASM Terminal', tags: 'Rust WASM • Hyperliquid • Binance • Order Flow', meta: 'Real-time multi-pane candlestick, CVD/OI, dual-tier DOM persistence and empirical VPVR/LVN support bands running in-browser.', href: '/lab/orderflow/', draw: drawOrderflow },
   { title: 'Alpha Factory', tags: 'Python • NumPy • DSL / AST • Statistics', meta: 'Automated factor mining: a safe Fast-Expression DSL, GP evolution and a locked out-of-sample statistical audit.', href: '/cv/', draw: drawAlpha },
   { title: 'Flappy Bill', tags: 'Kotlin • Jetpack Compose • Android', meta: 'Procedural Android arcade game with a Canvas-drawn skyline and real-time synthesized PCM audio. Zero image or audio assets.', href: 'https://github.com/SomnusOWO/kotlinfinal', draw: drawFlappy },
   { title: 'Copy-Trading Monorepo', tags: 'Python • WebSockets • SQLite • Ops', meta: 'Hyperliquid signal monitoring, Binance Futures execution and a 16-task verification suite that runs in about 2 seconds.', href: '/portfolio/copy-trading/', draw: drawCopy },

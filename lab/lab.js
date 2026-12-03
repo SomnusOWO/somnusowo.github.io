@@ -1,5 +1,5 @@
 import Lenis from 'lenis';
-import { projects } from './thumbs.js';
+import { projects } from './thumbs.js?v=2';
 
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const $ = (s, r = document) => r.querySelector(s);

@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Somnus · OrderFlow WASM 即時終端</title>
+  <meta name="description" content="Client-side Hyperliquid + Binance dual-source FerroChart WASM order-flow, DOM persistence and empirical S/R terminal." />
+  <link rel="icon" href="/images/favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="modulepreload" href="./wasm/ferrochart_wasm.js" />
+  <link rel="preload" href="./wasm/ferrochart_wasm_bg.wasm" as="fetch" crossorigin="anonymous" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="ctrl-left">
+      <a class="back-link" href="/lab/">← Lab</a>
+      <span class="brand">ORDERFLOW WASM</span>
+      <div class="btn-group" id="sym-group">
+        <button class="btn active" data-sym="ETHUSDT" type="button">ETHUSDT</button>
+        <button class="btn" data-sym="BTCUSDT" type="button">BTCUSDT</button>
+        <button class="btn" data-sym="HYPEUSDT" type="button">HYPEUSDT</button>
+      </div>
+      <div class="btn-group" id="tf-group">
+        <button class="btn" data-tf="1m" type="button">1m</button>
+        <button class="btn active" data-tf="5m" type="button">5m</button>
+        <button class="btn" data-tf="15m" type="button">15m</button>
+        <button class="btn" data-tf="1h" type="button">1h</button>
+        <button class="btn" data-tf="4h" type="button">4h</button>
+        <button class="btn" data-tf="1d" type="button">1d</button>
+      </div>
+      <div class="btn-group" id="src-group" title="混合雙源：HL 即時 K 線/成交流 ＋ BN 歷史訂單流與 OI；純 HL：完全零 Binance 依賴">
+        <button class="btn active" data-mode="hybrid" type="button">混合 HL+BN</button>
+        <button class="btn" data-mode="hl" type="button">純 HL</button>
+      </div>
+      <button class="btn toggle-on" id="btn-sr" type="button">支撐/壓力帶</button>
+      <div class="btn-group" id="draw-group">
+        <button class="btn active" data-tool="cursor" type="button">游標</button>
+        <button class="btn" data-tool="trend_line" type="button">趨勢線</button>
+        <button class="btn" data-tool="horizontal_line" type="button">水平線</button>
+        <button class="btn" data-tool="rectangle" type="button">矩形</button>
+        <button class="btn" data-tool="fib_retracement" type="button">斐波</button>
+        <button class="btn" id="btn-undo" type="button">復原</button>
+        <button class="btn" id="btn-fit" type="button">置中</button>
+      </div>
+    </div>
+    <div class="ctrl-right">
+      <div class="metric-pill"><span class="metric-lbl">HL</span><strong id="m-fut">--</strong></div>
+      <div class="metric-pill"><span class="metric-lbl">現貨</span><strong id="m-spot">--</strong></div>
+      <div class="metric-pill"><span class="metric-lbl">Basis</span><strong id="m-basis">--</strong></div>
+      <div class="metric-pill"><span class="metric-lbl">資費</span><strong id="m-fund">--</strong></div>
+      <div class="metric-pill"><span class="metric-lbl">OI</span><strong id="m-oi">--</strong></div>
+      <div class="metric-pill"><span class="metric-lbl">來源</span><strong id="m-src">--</strong></div>
+      <div class="metric-pill"><span class="metric-lbl">趨勢</span><strong id="m-regime">--</strong></div>
+      <div class="status-pill" id="ws-status">● 連線中</div>
+    </div>
+  </header>
+
+  <div class="main">
+    <div class="chart-wrap">
+      <div class="pane-legend" id="pane-legend">
+        <span><strong style="color:#e2e8f0">Pane0:</strong> HL K線 + VWAP/EMA</span>
+        <span><strong style="color:#22c55e">Pane1:</strong> <span id="l-p1-lbl">永續Delta($M)</span></span>
+        <span><strong style="color:#f59e0b">Pane2:</strong> <span id="l-p2-lbl">BN永續CVD</span> <span id="l-pcvd">--</span> / <strong style="color:#38bdf8">現貨CVD</strong> <span id="l-scvd">--</span></span>
+        <span><strong style="color:#a78bfa">Pane3:</strong> <span id="l-p3-lbl">BN OI(k)</span></span>
+      </div>
+      <canvas id="chart-canvas"></canvas>
+    </div>
+
+    <aside class="sidebar">
+      <div class="side-section">
+        <div class="side-hdr">
+          <span>即時盤口流動性 DOM ($M)</span>
+          <span class="side-sub" id="dom-sub">深綠/橘=現貨 · 亮綠/紅=永續</span>
+        </div>
+        <div class="imb-grid">
+          <div class="imb-card">
+            <div class="k" id="imb-spot-lbl">Spot ±5% Imb</div>
+            <div class="v" id="imb-spot">--</div>
+          </div>
+          <div class="imb-card">
+            <div class="k" id="imb-fut-lbl">Perp ±0.2% Imb</div>
+            <div class="v" id="imb-fut">--</div>
+          </div>
+        </div>
+        <div class="dom-list" id="dom-list"></div>
+      </div>
+
+      <div class="side-section">
+        <div class="side-hdr">
+          <span>大戶 vs 散戶多空比 (BN 1H)</span>
+        </div>
+        <div class="ratios-row">
+          <div class="ratio-box"><div class="k" style="color:#94a3b8">大戶倉位</div><div id="r-top-pos" style="font-weight:700">--</div></div>
+          <div class="ratio-box"><div class="k" style="color:#94a3b8">大戶帳戶</div><div id="r-top-acc" style="font-weight:700">--</div></div>
+          <div class="ratio-box"><div class="k" style="color:#94a3b8">全市場帳戶</div><div id="r-glob-acc" style="font-weight:700">--</div></div>
+        </div>
+      </div>
+
+      <div class="tape-section">
+        <div class="side-hdr">
+          <span id="tape-title">即時大單 Tape (≥ $50k)</span>
+          <span class="side-sub" id="tape-count">等待成交流...</span>
+        </div>
+        <div class="tape-list" id="tape-list"></div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<script type="module" src="./app.js"></script>
+</body>
+</html>

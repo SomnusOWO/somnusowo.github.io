@@ -276,19 +276,20 @@ def check_links_and_assets(meta: dict, routes: set[str]) -> None:
             if not resolves_root_path(nav_url, routes):
                 fail(f"_data/navigation.yml internal URL does not resolve: {nav_url}")
 
-    lab_html = ROOT / "lab/index.html"
-    if lab_html.is_file():
-        html_text = lab_html.read_text(encoding="utf-8")
-        for attr, target in re.findall(r'\b(href|src)="([^"]+)"', html_text):
-            if target.startswith(("http://", "https://", "mailto:", "tel:", "data:", "#")):
-                continue
-            if target.startswith("/"):
-                if not resolves_root_path(target, routes):
-                    fail(f"lab/index.html {attr}={target!r} does not resolve to known route/file")
-            else:
-                rel_target = (lab_html.parent / target.split("#", 1)[0].split("?", 1)[0]).resolve()
-                if not rel_target.exists():
-                    fail(f"lab/index.html {attr}={target!r} missing local file")
+    for html_rel in ("lab/index.html", "lab/orderflow/index.html"):
+        html_path = ROOT / html_rel
+        if html_path.is_file():
+            html_text = html_path.read_text(encoding="utf-8")
+            for attr, target in re.findall(r'\b(href|src)="([^"]+)"', html_text):
+                if target.startswith(("http://", "https://", "mailto:", "tel:", "data:", "#")):
+                    continue
+                if target.startswith("/"):
+                    if not resolves_root_path(target, routes):
+                        fail(f"{html_rel} {attr}={target!r} does not resolve to known route/file")
+                else:
+                    rel_target = (html_path.parent / target.split("#", 1)[0].split("?", 1)[0]).resolve()
+                    if not rel_target.exists():
+                        fail(f"{html_rel} {attr}={target!r} missing local file")
 
     thumbs_js = ROOT / "lab/thumbs.js"
     if thumbs_js.is_file():
@@ -316,7 +317,7 @@ def check_html_balance() -> int:
         [ROOT / "_pages/about.md", ROOT / "_pages/cv.md", ROOT / "_pages/notes.md"]
         + sorted((ROOT / "_portfolio").glob("*.md"))
         + sorted((ROOT / "_posts").glob("*.md"))
-        + [ROOT / "lab/index.html"]
+        + [ROOT / "lab/index.html", ROOT / "lab/orderflow/index.html"]
     )
     errors: list[str] = []
     checked = 0
