@@ -1,5 +1,5 @@
 import init, { FerroChart } from './wasm/ferrochart_wasm.js';
-import { computeLevels } from './levels.js?v=7';
+import { computeLevels } from './levels.js?v=8';
 import {
   INTERVAL_MS,
   SYM_CFG,
@@ -8,7 +8,9 @@ import {
   pollBinanceFuturesLive,
   pollBinanceOiOnly,
   refreshLevelInputs,
-} from './data.js?v=7';
+} from './data.js?v=8';
+
+const reduceMotion = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const CHART_PALETTES = {
   light: {
@@ -138,6 +140,11 @@ let lastLevelsComputeTs = 0;
 let lastDomFetchTs = 0;
 let lastOiFetchTs = 0;
 let lastSrLineSig = '';
+let lastMetricIntroKey = '';
+let lastLevelsIntroKey = '';
+let statusSwapTimer = null;
+let lastStatusLabel = '';
+let srPulseTimer = null;
 let tabHibernated = false;
 
 function getStoredTapeLive() {
@@ -198,39 +205,143 @@ function fmtPx(px) {
   return `$${px.toFixed(4)}`;
 }
 
-function setWsStatus(live, label) {
-  const el = $('ws-status');
-  el.textContent = label || (live ? '● LIVE' : '○ RECONNECTING');
-  el.classList.toggle('reconnecting', !live);
+function setWsStatus(live, label, { paused = false } = {}) {
+  const pill = $('ws-status');
+  const txt = $('ws-status-text');
+  if (!pill) return;
+  const clean = String(label || (live ? 'LIVE' : 'RECONNECTING')).replace(/^[●○]\s*/, '').trim();
+  pill.classList.toggle('reconnecting', !live);
+  pill.classList.toggle('is-paused', Boolean(paused));
+  if (!txt) {
+    pill.textContent = clean;
+    return;
+  }
+  if (clean === lastStatusLabel) return;
+  if (statusSwapTimer) {
+    clearTimeout(statusSwapTimer);
+    statusSwapTimer = null;
+  }
+  if (!lastStatusLabel || reduceMotion) {
+    txt.textContent = clean;
+    txt.classList.remove('is-swapping');
+    lastStatusLabel = clean;
+    return;
+  }
+  lastStatusLabel = clean;
+  txt.classList.add('is-swapping');
+  statusSwapTimer = setTimeout(() => {
+    statusSwapTimer = null;
+    txt.textContent = clean;
+    txt.classList.remove('is-swapping');
+  }, 110);
 }
 
 function syncLiveBadge() {
   if (tabHibernated) {
-    setWsStatus(false, '○ PAUSED (BG)');
+    setWsStatus(false, 'PAUSED (BG)', { paused: true });
     return;
   }
   const bnOk = bnFutWsOpen || futLiveOk;
   if (hlWsOpen && (bnOk || spotWsOpen)) {
-    setWsStatus(true, curMode === 'hl' ? '● HL LIVE' : '● LIVE DUAL');
+    setWsStatus(true, curMode === 'hl' ? 'HL LIVE' : 'LIVE DUAL');
   } else if (hlWsOpen) {
-    setWsStatus(true, curBnFutActive ? '● HL WS' : '● HL LIVE');
+    setWsStatus(true, curBnFutActive ? 'HL WS' : 'HL LIVE');
   } else if (bnOk || spotWsOpen) {
-    setWsStatus(true, bnFutWsOpen || spotWsOpen ? '● BN WS' : '● LIVE (REST)');
+    setWsStatus(true, bnFutWsOpen || spotWsOpen ? 'BN WS' : 'LIVE (REST)');
   } else {
-    setWsStatus(false, '○ RECONNECTING');
+    setWsStatus(false, 'RECONNECTING');
   }
 }
 
+const metricAnims = new Map();
+
+function startMetricCountUp(key, target, render) {
+  const prev = metricAnims.get(key);
+  if (prev?.rafId) cancelAnimationFrame(prev.rafId);
+  metricAnims.delete(key);
+  if (reduceMotion || !Number.isFinite(target) || Math.abs(target) < 1e-9) {
+    render(target);
+    return;
+  }
+  const entry = { target, render, rafId: 0 };
+  metricAnims.set(key, entry);
+  const t0 = performance.now();
+  const dur = 760;
+  const step = (now) => {
+    if (metricAnims.get(key) !== entry) return;
+    const k = Math.min(1, (now - t0) / dur);
+    const eased = 1 - Math.pow(2, -10 * k);
+    entry.render(k >= 1 ? entry.target : entry.target * eased);
+    if (k < 1) {
+      entry.rafId = requestAnimationFrame(step);
+    } else {
+      metricAnims.delete(key);
+    }
+  };
+  entry.render(0);
+  entry.rafId = requestAnimationFrame(step);
+}
+
+function updateMetricValue(key, value, render) {
+  const entry = metricAnims.get(key);
+  if (entry) {
+    entry.target = value;
+    entry.render = render;
+  } else {
+    render(value);
+  }
+}
+
+function fmtPxRef(val, ref) {
+  if (!Number.isFinite(val)) return '--';
+  const r = Number.isFinite(ref) && ref > 0 ? ref : val;
+  const dec = r >= 100 ? 2 : r >= 1 ? 3 : 4;
+  return r >= 1000
+    ? `$${val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+    : `$${val.toFixed(dec)}`;
+}
+
+function renderFutSpec(val) {
+  if (val >= 0 && liveFutLast > 0) $('m-fut').textContent = fmtPxRef(val, liveFutLast);
+}
+
+function renderSpotSpec(val) {
+  if (val >= 0 && liveSpotLast > 0) $('m-spot').textContent = fmtPxRef(val, liveSpotLast);
+}
+
+function renderBasisSpec(diff) {
+  const ref = liveSpotLast > 0 ? liveSpotLast : (liveFutLast > 0 ? liveFutLast : 1);
+  const bps = (diff / ref) * 10000;
+  const dec = (liveFutLast > 0 && liveFutLast < 200) ? 3 : 2;
+  const el = $('m-basis');
+  if (!el) return;
+  el.textContent = `${diff >= 0 ? '+' : ''}${diff.toFixed(dec)} (${bps >= 0 ? '+' : ''}${bps.toFixed(1)}bp)`;
+  el.className = diff >= 0 ? 'pos' : 'neg';
+}
+
+function renderFundSpec(pct, period = '8h') {
+  const el = $('m-fund');
+  if (!el || !Number.isFinite(pct)) return;
+  el.textContent = `${pct >= 0 ? '+' : ''}${pct.toFixed(4)}%${period === '1h' ? '/h' : ''}`;
+  el.title = period === '1h' ? 'Hyperliquid 1H Funding Rate' : 'Binance 8H Funding Rate';
+}
+
+function renderOiSpec(oiK) {
+  const el = $('m-oi');
+  if (el && Number.isFinite(oiK)) el.textContent = `${Number(oiK).toFixed(1)}k`;
+}
+
+function setChartSwitching(on) {
+  const vp = document.querySelector('.chart-viewport');
+  if (vp) vp.classList.toggle('is-switching', Boolean(on));
+}
+
 function updateBasisHeader() {
-  if (liveFutLast > 0) $('m-fut').textContent = fmtPx(liveFutLast);
-  if (liveSpotLast > 0) $('m-spot').textContent = fmtPx(liveSpotLast);
+  if (liveFutLast > 0) updateMetricValue('fut', liveFutLast, renderFutSpec);
+  if (liveSpotLast > 0) updateMetricValue('spot', liveSpotLast, renderSpotSpec);
   if (liveFutLast > 0 && liveSpotLast > 0) {
     const diff = liveFutLast - liveSpotLast;
-    const bps = (diff / liveSpotLast) * 10000;
-    const dec = liveFutLast < 200 ? 3 : 2;
-    const el = $('m-basis');
-    el.textContent = `${diff >= 0 ? '+' : ''}${diff.toFixed(dec)} (${bps >= 0 ? '+' : ''}${bps.toFixed(1)}bp)`;
-    el.className = diff >= 0 ? 'pos' : 'neg';
+    updateMetricValue('basis', diff, renderBasisSpec);
   }
 }
 
@@ -252,7 +363,7 @@ function clearSR() {
   }
 }
 
-function updateRegimeHeader(levels) {
+function updateRegimeHeader(levels, animate = false) {
   const el = $('m-regime');
   if (!el) return;
   if (!levels || !levels.regime) {
@@ -263,10 +374,14 @@ function updateRegimeHeader(levels) {
   }
   const isUp = levels.regime === 'UPTREND';
   const dist = Number(levels.ema50DistPct || 0);
-  const sign = dist >= 0 ? '+' : '';
-  el.textContent = `${isUp ? 'Bull' : 'Bear'} ${sign}${dist.toFixed(1)}%`;
+  const render = (v) => {
+    const s = v >= 0 ? '+' : '';
+    el.textContent = `${isUp ? 'Bull' : 'Bear'} ${s}${v.toFixed(1)}%`;
+  };
   el.className = isUp ? 'pos' : 'neg';
   el.title = `${levels.regimeNote || ''} | ${levels.vpvrSource || ''} | ATR1D ${fmtPx(levels.atr1d)} | EMA50 ${fmtPx(levels.ema50)}`;
+  if (animate) startMetricCountUp('regime', dist, render);
+  else updateMetricValue('regime', dist, render);
 }
 
 function buildSrLayerCommands(ctx) {
@@ -317,6 +432,36 @@ function buildSrLayerCommands(ctx) {
   return cmds;
 }
 
+let levelsSectionVisible = false;
+let pendingLevelsEnter = false;
+
+function triggerLevelsEnter() {
+  const gridEl = $('levels-matrix');
+  if (!gridEl) return;
+  pendingLevelsEnter = false;
+  gridEl.querySelectorAll('.lvl-card').forEach((card, idx) => {
+    card.style.setProperty('--i', String(idx));
+    card.classList.add('is-enter');
+  });
+}
+
+if (typeof IntersectionObserver !== 'undefined') {
+  const sec = $('levels');
+  if (sec) {
+    const lio = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          levelsSectionVisible = true;
+          lio.disconnect();
+          if (pendingLevelsEnter) triggerLevelsEnter();
+        }
+      },
+      { threshold: 0.06 },
+    );
+    lio.observe(sec);
+  }
+}
+
 function renderLevelsMatrix(levels) {
   const noteEl = $('levels-regime-note');
   const metaEl = $('levels-vpvr-meta');
@@ -330,6 +475,18 @@ function renderLevelsMatrix(levels) {
     return;
   }
 
+  const levelsKey = `${curSymbol}:${curMode}:${sessionSeq}`;
+  const isNewSessionLevels = levelsKey !== lastLevelsIntroKey;
+  if (isNewSessionLevels) {
+    lastLevelsIntroKey = levelsKey;
+    const rect = gridEl.getBoundingClientRect();
+    if (rect.top < (typeof innerHeight !== 'undefined' ? innerHeight : 900)) {
+      levelsSectionVisible = true;
+    }
+    pendingLevelsEnter = !levelsSectionVisible;
+  }
+  const enterCls = isNewSessionLevels && levelsSectionVisible ? ' is-enter' : '';
+
   if (noteEl) noteEl.textContent = levels.regimeNote || '--';
   if (metaEl) {
     const sign = Number(levels.ema50DistPct || 0) >= 0 ? '+' : '';
@@ -342,11 +499,17 @@ function renderLevelsMatrix(levels) {
   }
 
   const cards = [];
+  let cardIdx = 0;
+  const cardAttr = () => {
+    const i = cardIdx++;
+    return `${enterCls ? ` class="lvl-card is-enter" style="--i:${i}"` : ' class="lvl-card"'}`;
+  };
+
   const ress = Array.isArray(levels.resistances) ? [...levels.resistances].reverse() : [];
   for (const r of ress) {
     const dist = Number(r.distPct || 0);
     cards.push(`
-      <article class="lvl-card">
+      <article${cardAttr()}>
         <div class="lvl-top">
           <span class="lvl-kind lvl-kind--res">${esc(r.label)} · Resistance</span>
           <span class="lvl-score">${Number(r.score || 0)}/100</span>
@@ -362,7 +525,7 @@ function renderLevelsMatrix(levels) {
   for (const s of sups) {
     const dist = Number(s.distPct || 0);
     cards.push(`
-      <article class="lvl-card">
+      <article${cardAttr()}>
         <div class="lvl-top">
           <span class="lvl-kind lvl-kind--sup">${esc(s.label)} · Support</span>
           <span class="lvl-score">${Number(s.score || 0)}/100</span>
@@ -378,7 +541,7 @@ function renderLevelsMatrix(levels) {
     const l = levels.lvn;
     const dist = Number(l.distPct || 0);
     cards.push(`
-      <article class="lvl-card">
+      <article${cardAttr()}>
         <div class="lvl-top">
           <span class="lvl-kind lvl-kind--lvn">LVN Vacuum</span>
           <span class="lvl-score">${Number(l.bins || 0)} bins</span>
@@ -394,7 +557,7 @@ function renderLevelsMatrix(levels) {
     const ta = levels.tacticalAbsorption;
     const dist = Number(ta.distPct || 0);
     cards.push(`
-      <article class="lvl-card">
+      <article${cardAttr()}>
         <div class="lvl-top">
           <span class="lvl-kind lvl-kind--abs">1H Absorption</span>
           <span class="lvl-score">Strength ${Number(ta.strength || 0).toFixed(2)}</span>
@@ -626,8 +789,8 @@ function renderDOM(data) {
   const snapInfo = Number(data.snapshotCount || 0) > 0 ? ` · ${data.snapshotCount} snaps` : '';
   const srcName = data.perpSource === 'HL' ? 'HL l2Book' : 'BN Perp';
   $('dom-sub').textContent = data.spotDegraded
-    ? `Showing ${srcName} DOM only${snapInfo}`
-    : `Dark = Spot · Bright = ${srcName}${snapInfo}`;
+    ? `${srcName} DOM${snapInfo}`
+    : `Spot / ${srcName}${snapInfo}`;
 
   const maxVol = Math.max(1.0, ...data.rows.map((r) => Math.max(r.totBidM, r.totAskM)));
   const list = $('dom-list');
@@ -762,7 +925,7 @@ function updateOiValue(oiK) {
   if (!Number.isFinite(oiK) || oiK <= 0) return;
   liveOiK = oiK;
   lastOiFetchTs = Date.now();
-  $('m-oi').textContent = `${oiK.toFixed(1)}k`;
+  updateMetricValue('oi', oiK, renderOiSpec);
   if (lastFutBarTime > 0) {
     upsertScalarBuffer(lastBootstrapData?.oi, lastFutBarTime, oiK);
     if (oiSeries) oiSeries.update({ time: lastFutBarTime, value: oiK });
@@ -841,8 +1004,7 @@ async function pollLiveBinance(mySeq) {
 
     updateOiValue(d.oiK);
     if (Number.isFinite(d.fundingPct)) {
-      $('m-fund').textContent = `${d.fundingPct >= 0 ? '+' : ''}${d.fundingPct.toFixed(4)}%`;
-      $('m-fund').title = 'Binance 8H Funding Rate';
+      updateMetricValue('fund', d.fundingPct, (v) => renderFundSpec(v, '8h'));
     }
   } catch (e) {
     futLiveOk = false;
@@ -936,9 +1098,7 @@ function connectBnFutStream(mySeq) {
       } else if (stream.endsWith('@markPrice')) {
         const fr = parseFloat(d.r);
         if (Number.isFinite(fr)) {
-          const pct = fr * 100;
-          $('m-fund').textContent = `${pct >= 0 ? '+' : ''}${pct.toFixed(4)}%`;
-          $('m-fund').title = 'Binance 8H Funding Rate (Live WS)';
+          updateMetricValue('fund', fr * 100, (v) => renderFundSpec(v, '8h'));
         }
       } else if (stream.endsWith('@aggTrade')) {
         const aid = Number(d.a || 0);
@@ -1065,8 +1225,7 @@ function connectHlStream(mySeq) {
         const fund1h = Number(ctx.funding || 0) * 100;
         updateOiValue(oiK);
         if (Number.isFinite(fund1h)) {
-          $('m-fund').textContent = `${fund1h >= 0 ? '+' : ''}${fund1h.toFixed(4)}%/h`;
-          $('m-fund').title = 'Hyperliquid 1H Funding Rate';
+          updateMetricValue('fund', fund1h, (v) => renderFundSpec(v, '1h'));
         }
       }
     };
@@ -1340,6 +1499,8 @@ function renderChartBuffers(data, restoreRange = null) {
       chart.scrollToRealtime();
     }
   }
+  requestAnimationFrame(() => setChartSwitching(false));
+  scheduleChartHint();
 }
 
 function applyBootstrapData(data, mySeq) {
@@ -1388,13 +1549,30 @@ function applyBootstrapData(data, mySeq) {
   liveFutLast = data.meta.futLast;
   liveSpotLast = data.meta.spotLast;
   liveOiK = data.meta.oiK;
-  updateBasisHeader();
 
-  const fundEl = $('m-fund');
+  const metricKey = `${curSymbol}:${curMode}:${mySeq}`;
+  const doIntro = metricKey !== lastMetricIntroKey;
+  lastMetricIntroKey = metricKey;
+  document.body.classList.add('is-entered');
+
   const fPct = Number(data.meta.fundingPct || 0);
-  fundEl.textContent = `${fPct >= 0 ? '+' : ''}${fPct.toFixed(4)}%${data.meta.fundingPeriod === '1h' ? '/h' : ''}`;
-  fundEl.title = data.meta.fundingPeriod === '1h' ? 'Hyperliquid 1H Funding Rate' : 'Binance 8H Funding Rate';
-  $('m-oi').textContent = `${Number(data.meta.oiK || 0).toFixed(1)}k`;
+  const fPer = data.meta.fundingPeriod || '8h';
+  const oiVal = Number(data.meta.oiK || 0);
+
+  if (doIntro) {
+    if (liveFutLast > 0) startMetricCountUp('fut', liveFutLast, renderFutSpec);
+    if (liveSpotLast > 0) startMetricCountUp('spot', liveSpotLast, renderSpotSpec);
+    if (liveFutLast > 0 && liveSpotLast > 0) {
+      startMetricCountUp('basis', liveFutLast - liveSpotLast, renderBasisSpec);
+    }
+    startMetricCountUp('fund', fPct, (v) => renderFundSpec(v, fPer));
+    startMetricCountUp('oi', oiVal, renderOiSpec);
+  } else {
+    updateBasisHeader();
+    updateMetricValue('fund', fPct, (v) => renderFundSpec(v, fPer));
+    updateMetricValue('oi', oiVal, renderOiSpec);
+  }
+
   $('l-pcvd').textContent = `${lastP >= 0 ? '+' : ''}${lastP.toFixed(1)}M`;
   $('l-scvd').textContent = `${lastS >= 0 ? '+' : ''}${lastS.toFixed(1)}M`;
 
@@ -1440,6 +1618,7 @@ function applyBootstrapData(data, mySeq) {
   lastSrLineSig = '';
 
   renderChartBuffers(lastBootstrapData);
+  if (doIntro && lastLevels) updateRegimeHeader(lastLevels, true);
 
   if (data.dom) {
     lastDomFetchTs = Date.now();
@@ -1454,6 +1633,7 @@ async function bootSession() {
   sessionSeq += 1;
   const mySeq = sessionSeq;
   closeSocketsAndTimers();
+  if (lastBootstrapData) setChartSwitching(true);
 
   const threshK = ((SYM_CFG[curSymbol]?.tapeMin || 50_000) / 1000).toFixed(0);
   $('tape-title').textContent = `( Tape ≥ $${threshK}k )`;
@@ -1484,6 +1664,7 @@ async function bootSession() {
     [, data] = await Promise.all([ensureWasm(), fetchBootstrapCached(curSymbol, curInterval, curMode)]);
   } catch (e) {
     if (mySeq !== sessionSeq) return;
+    setChartSwitching(false);
     setWsStatus(false, `RETRY (${e.message || 'err'})`);
     retryTimer = setTimeout(() => {
       if (mySeq === sessionSeq) bootSession();
@@ -1606,6 +1787,15 @@ $('btn-sr').addEventListener('click', () => {
   if (showSR) {
     if (lastLevels) renderLevels(lastLevels);
     else refreshLevelsLocal();
+    const card = document.querySelector('.chart-card');
+    if (card) {
+      if (srPulseTimer) clearTimeout(srPulseTimer);
+      card.classList.add('is-sr-pulse');
+      srPulseTimer = setTimeout(() => {
+        srPulseTimer = null;
+        card.classList.remove('is-sr-pulse');
+      }, 380);
+    }
   } else {
     clearSR();
   }
@@ -1656,6 +1846,7 @@ async function rebuildChartPreservingView() {
   const mySeq = rebuildSeq;
   if (!wasmReady || !lastBootstrapData) return;
 
+  setChartSwitching(true);
   let vr = null;
   try {
     vr = chart ? chart.visibleLogicalRange() : null;
@@ -1677,6 +1868,7 @@ async function switchTheme(nextTheme) {
     localStorage.setItem('of_theme_v1', curTheme);
   } catch {}
   syncThemeButtons();
+  refreshHexTheme();
   await rebuildChartPreservingView();
 }
 
@@ -1703,7 +1895,218 @@ document.querySelectorAll('#pane-group .btn[data-pane]').forEach((btn) => {
   });
 });
 
+let hexApi = null;
+function refreshHexTheme() {
+  if (hexApi) hexApi.refreshTheme();
+}
+
+function initHexBackground() {
+  const canvas = $('bg-hex');
+  if (!canvas) return null;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const STEP = 56;
+  const ROW_H = (STEP * Math.sqrt(3)) / 2;
+  const RADIUS = 175;
+  const hoverSupported = typeof matchMedia !== 'undefined' && matchMedia('(hover: hover)').matches;
+
+  let w = 0;
+  let h = 0;
+  let dpr = 1;
+  let dotColor = 'rgba(13, 14, 19, 0.14)';
+  let lineColor = 'rgba(27, 44, 242, 0.14)';
+  let curX = 0;
+  let curY = 0;
+  let targetX = 0;
+  let targetY = 0;
+  let energy = 0;
+  let targetEnergy = 0;
+  let rafId = 0;
+
+  const readColors = () => {
+    const cs = getComputedStyle(document.documentElement);
+    dotColor = cs.getPropertyValue('--hex-dot').trim() || dotColor;
+    lineColor = cs.getPropertyValue('--hex-line').trim() || lineColor;
+  };
+
+  const size = () => {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    w = window.innerWidth;
+    h = window.innerHeight;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  };
+
+  const displace = (bx, by) => {
+    if (reduceMotion || energy <= 0.004) return { x: bx, y: by, f: 0 };
+    const dx = bx - curX;
+    const dy = by - curY;
+    const dist = Math.hypot(dx, dy);
+    if (dist >= RADIUS || dist < 1e-4) return { x: bx, y: by, f: 0 };
+    const f = 1 - dist / RADIUS;
+    const push = f * f * 7.5 * energy;
+    return { x: bx + (dx / dist) * push, y: by + (dy / dist) * push, f };
+  };
+
+  const drawFrame = () => {
+    ctx.clearRect(0, 0, w, h);
+    const rows = Math.ceil(h / ROW_H) + 2;
+    const cols = Math.ceil(w / STEP) + 2;
+
+    if (!reduceMotion && hoverSupported && energy > 0.004) {
+      ctx.strokeStyle = lineColor;
+      ctx.lineWidth = 0.8;
+      const r0 = Math.max(0, Math.floor((curY - RADIUS) / ROW_H) - 1);
+      const r1 = Math.min(rows - 1, Math.ceil((curY + RADIUS) / ROW_H) + 1);
+      const c0 = Math.max(0, Math.floor((curX - RADIUS) / STEP) - 1);
+      const c1 = Math.min(cols - 1, Math.ceil((curX + RADIUS) / STEP) + 1);
+
+      for (let r = r0; r <= r1; r++) {
+        const shift = (r & 1) * (STEP * 0.5);
+        for (let c = c0; c <= c1; c++) {
+          const p = displace(c * STEP + shift, r * ROW_H);
+          if (p.f <= 0) continue;
+          const nbrs = [
+            [r, c + 1],
+            [r + 1, c + (r & 1)],
+            [r + 1, c + (r & 1) - 1],
+          ];
+          for (const [nr, nc] of nbrs) {
+            if (nr < 0 || nr >= rows || nc < 0 || nc >= cols) continue;
+            const nShift = (nr & 1) * (STEP * 0.5);
+            const q = displace(nc * STEP + nShift, nr * ROW_H);
+            const edgeAlpha = Math.max(p.f, q.f) * energy;
+            if (edgeAlpha <= 0.02) continue;
+            ctx.globalAlpha = Math.min(1, edgeAlpha * 0.95);
+            ctx.beginPath();
+            ctx.moveTo(p.x, p.y);
+            ctx.lineTo(q.x, q.y);
+            ctx.stroke();
+          }
+        }
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    ctx.fillStyle = dotColor;
+    for (let r = 0; r < rows; r++) {
+      const shift = (r & 1) * (STEP * 0.5);
+      const by = r * ROW_H;
+      for (let c = 0; c < cols; c++) {
+        const p = displace(c * STEP + shift, by);
+        const rad = 1.2 + p.f * 0.85 * energy;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  };
+
+  const tick = () => {
+    if (document.hidden) {
+      rafId = 0;
+      return;
+    }
+    curX += (targetX - curX) * 0.18;
+    curY += (targetY - curY) * 0.18;
+    energy += (targetEnergy - energy) * 0.12;
+    drawFrame();
+    const moved = Math.hypot(targetX - curX, targetY - curY);
+    const eDiff = Math.abs(targetEnergy - energy);
+    if (moved < 0.25 && eDiff < 0.008) {
+      curX = targetX;
+      curY = targetY;
+      energy = targetEnergy;
+      drawFrame();
+      rafId = 0;
+      return;
+    }
+    rafId = requestAnimationFrame(tick);
+  };
+
+  const kick = () => {
+    if (reduceMotion || !hoverSupported || document.hidden) return;
+    if (!rafId) rafId = requestAnimationFrame(tick);
+  };
+
+  readColors();
+  size();
+  drawFrame();
+
+  if (hoverSupported && !reduceMotion) {
+    window.addEventListener('pointermove', (e) => {
+      if (energy <= 0.01) {
+        curX = e.clientX;
+        curY = e.clientY;
+      }
+      targetX = e.clientX;
+      targetY = e.clientY;
+      targetEnergy = 1;
+      kick();
+    }, { passive: true });
+    document.addEventListener('pointerleave', () => {
+      targetEnergy = 0;
+      kick();
+    });
+  }
+  window.addEventListener('resize', () => {
+    size();
+    drawFrame();
+  }, { passive: true });
+
+  return {
+    refreshTheme() {
+      readColors();
+      drawFrame();
+    },
+  };
+}
+
+let chartHintShownOnce = false;
+let chartHintHideTimer = null;
+let chartHintShowTimer = null;
+let chartHintVisibleAt = 0;
+
+function dismissChartHint() {
+  const hint = $('chart-hint');
+  if (chartHintHideTimer) { clearTimeout(chartHintHideTimer); chartHintHideTimer = null; }
+  if (chartHintShowTimer) { clearTimeout(chartHintShowTimer); chartHintShowTimer = null; }
+  if (!hint || hint.classList.contains('is-dismissed')) return;
+  hint.classList.remove('is-visible');
+  hint.classList.add('is-dismissed');
+}
+
+function scheduleChartHint() {
+  if (chartHintShownOnce) return;
+  chartHintShownOnce = true;
+  const hint = $('chart-hint');
+  if (!hint) return;
+  chartHintShowTimer = setTimeout(() => {
+    chartHintShowTimer = null;
+    if (hint.classList.contains('is-dismissed')) return;
+    hint.classList.add('is-visible');
+    chartHintVisibleAt = performance.now();
+    chartHintHideTimer = setTimeout(dismissChartHint, 5500);
+  }, 480);
+}
+
+function initChartHint() {
+  const vp = document.querySelector('.chart-viewport');
+  if (!vp) return;
+  vp.addEventListener('pointerdown', dismissChartHint, { passive: true, once: true });
+  vp.addEventListener('wheel', dismissChartHint, { passive: true, once: true });
+  vp.addEventListener('pointermove', () => {
+    if (chartHintVisibleAt > 0 && performance.now() - chartHintVisibleAt >= 900) {
+      dismissChartHint();
+    }
+  }, { passive: true });
+}
+
 function initLabChrome() {
+  hexApi = initHexBackground();
+  initChartHint();
   syncThemeButtons();
   syncPaneControls();
   syncTapeControl();
