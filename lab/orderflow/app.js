@@ -1,5 +1,5 @@
 import init, { FerroChart } from './wasm/ferrochart_wasm.js';
-import { computeLevels } from './levels.js?v=9';
+import { computeLevels } from './levels.js?v=10';
 import {
   INTERVAL_MS,
   SYM_CFG,
@@ -8,7 +8,7 @@ import {
   pollBinanceFuturesLive,
   pollBinanceOiOnly,
   refreshLevelInputs,
-} from './data.js?v=9';
+} from './data.js?v=10';
 
 const reduceMotion = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -140,7 +140,6 @@ let lastLevelsComputeTs = 0;
 let lastDomFetchTs = 0;
 let lastOiFetchTs = 0;
 let lastSrLineSig = '';
-let lastMetricIntroKey = '';
 let lastLevelsIntroKey = '';
 let statusSwapTimer = null;
 let lastStatusLabel = '';
@@ -232,8 +231,8 @@ function setWsStatus(live, label, { paused = false } = {}) {
   statusSwapTimer = setTimeout(() => {
     statusSwapTimer = null;
     txt.textContent = clean;
-    txt.classList.remove('is-swapping');
-  }, 180);
+    requestAnimationFrame(() => txt.classList.remove('is-swapping'));
+  }, 150);
 }
 
 function syncLiveBadge() {
@@ -254,13 +253,33 @@ function syncLiveBadge() {
 }
 
 const metricAnims = new Map();
+const tickTimers = new WeakMap();
 
-function prepareMetricCountUp(key, target, render, { delay = 0, duration = 1450, el = null } = {}) {
+function pulseMetricUpdate(el, prevText) {
+  if (reduceMotion || !el || el.dataset.animated !== 'true' || el.textContent === prevText) return;
+  const prevTimer = tickTimers.get(el);
+  if (prevTimer) clearTimeout(prevTimer);
+  el.classList.add('is-ticking');
+  tickTimers.set(
+    el,
+    setTimeout(() => {
+      tickTimers.delete(el);
+      el.classList.remove('is-ticking');
+    }, 150),
+  );
+}
+
+function prepareMetricCountUp(key, target, render, { delay = 0, duration = 1000, el = null } = {}) {
+  if (el?.dataset.animated === 'true') {
+    updateMetricValue(key, target, render, el);
+    return;
+  }
   const prev = metricAnims.get(key);
   if (prev?.rafId) cancelAnimationFrame(prev.rafId);
   metricAnims.delete(key);
   if (reduceMotion || !Number.isFinite(target) || Math.abs(target) < 1e-9) {
     el?.classList.remove('is-counting');
+    if (el) el.dataset.animated = 'true';
     render(target);
     return;
   }
@@ -292,6 +311,7 @@ function startPreparedMetricCountUps() {
             entry.rafId = requestAnimationFrame(step);
           } else {
             entry.el?.classList.remove('is-counting');
+            if (entry.el) entry.el.dataset.animated = 'true';
             metricAnims.delete(key);
           }
         };
@@ -301,13 +321,15 @@ function startPreparedMetricCountUps() {
   });
 }
 
-function updateMetricValue(key, value, render) {
+function updateMetricValue(key, value, render, el = null) {
   const entry = metricAnims.get(key);
   if (entry) {
     entry.target = value;
     entry.render = render;
   } else {
+    const prevText = el ? el.textContent : '';
     render(value);
+    pulseMetricUpdate(el, prevText);
   }
 }
 
@@ -344,6 +366,8 @@ function renderFundSpec(pct, period = '8h') {
   const el = $('m-fund');
   if (!el || !Number.isFinite(pct)) return;
   el.textContent = `${pct >= 0 ? '+' : ''}${pct.toFixed(4)}%${period === '1h' ? '/h' : ''}`;
+  el.classList.toggle('pos', pct > 0);
+  el.classList.toggle('neg', pct < 0);
   el.title = period === '1h' ? 'Hyperliquid 1H Funding Rate' : 'Binance 8H Funding Rate';
 }
 
@@ -352,40 +376,24 @@ function renderOiSpec(oiK) {
   if (el && Number.isFinite(oiK)) el.textContent = `${Number(oiK).toFixed(1)}k`;
 }
 
-let chartEnterTimer = null;
+const waitMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function setChartLoading(on, label = '') {
+function setChartFading(on, label = '') {
   const vp = document.querySelector('.chart-viewport');
   const loader = $('chart-loader');
-  if (vp) vp.classList.toggle('is-loading', Boolean(on));
+  if (vp) vp.classList.toggle('is-fading', Boolean(on));
   if (loader) {
     if (on && label) loader.textContent = label;
-    loader.classList.toggle('is-visible', Boolean(on));
+    loader.classList.toggle('is-visible', Boolean(on && label));
   }
-}
-
-function triggerChartEnter() {
-  const vp = document.querySelector('.chart-viewport');
-  if (!vp || reduceMotion) return;
-  if (chartEnterTimer) {
-    clearTimeout(chartEnterTimer);
-    chartEnterTimer = null;
-  }
-  vp.classList.remove('is-entering');
-  void vp.offsetWidth;
-  vp.classList.add('is-entering');
-  chartEnterTimer = setTimeout(() => {
-    chartEnterTimer = null;
-    vp.classList.remove('is-entering');
-  }, 500);
 }
 
 function updateBasisHeader() {
-  if (liveFutLast > 0) updateMetricValue('fut', liveFutLast, renderFutSpec);
-  if (liveSpotLast > 0) updateMetricValue('spot', liveSpotLast, renderSpotSpec);
+  if (liveFutLast > 0) updateMetricValue('fut', liveFutLast, renderFutSpec, $('m-fut'));
+  if (liveSpotLast > 0) updateMetricValue('spot', liveSpotLast, renderSpotSpec, $('m-spot'));
   if (liveFutLast > 0 && liveSpotLast > 0) {
     const diff = liveFutLast - liveSpotLast;
-    updateMetricValue('basis', diff, renderBasisSpec);
+    updateMetricValue('basis', diff, renderBasisSpec, $('m-basis'));
   }
 }
 
@@ -412,7 +420,7 @@ function updateRegimeHeader(levels, animate = false) {
   if (!el) return;
   if (!levels || !levels.regime) {
     el.textContent = '--';
-    el.className = '';
+    el.classList.remove('pos', 'neg', 'is-counting', 'is-ticking');
     el.title = '';
     return;
   }
@@ -425,8 +433,8 @@ function updateRegimeHeader(levels, animate = false) {
   el.classList.toggle('pos', isUp);
   el.classList.toggle('neg', !isUp);
   el.title = `${levels.regimeNote || ''} | ${levels.vpvrSource || ''} | ATR1D ${fmtPx(levels.atr1d)} | EMA50 ${fmtPx(levels.ema50)}`;
-  if (animate) prepareMetricCountUp('regime', dist, render, { delay: 325, el });
-  else updateMetricValue('regime', dist, render);
+  if (animate) prepareMetricCountUp('regime', dist, render, { delay: 250, el });
+  else updateMetricValue('regime', dist, render, el);
 }
 
 function buildSrLayerCommands(ctx) {
@@ -970,7 +978,7 @@ function updateOiValue(oiK) {
   if (!Number.isFinite(oiK) || oiK <= 0) return;
   liveOiK = oiK;
   lastOiFetchTs = Date.now();
-  updateMetricValue('oi', oiK, renderOiSpec);
+  updateMetricValue('oi', oiK, renderOiSpec, $('m-oi'));
   if (lastFutBarTime > 0) {
     upsertScalarBuffer(lastBootstrapData?.oi, lastFutBarTime, oiK);
     if (oiSeries) oiSeries.update({ time: lastFutBarTime, value: oiK });
@@ -1049,7 +1057,7 @@ async function pollLiveBinance(mySeq) {
 
     updateOiValue(d.oiK);
     if (Number.isFinite(d.fundingPct)) {
-      updateMetricValue('fund', d.fundingPct, (v) => renderFundSpec(v, '8h'));
+      updateMetricValue('fund', d.fundingPct, (v) => renderFundSpec(v, '8h'), $('m-fund'));
     }
   } catch (e) {
     futLiveOk = false;
@@ -1143,7 +1151,7 @@ function connectBnFutStream(mySeq) {
       } else if (stream.endsWith('@markPrice')) {
         const fr = parseFloat(d.r);
         if (Number.isFinite(fr)) {
-          updateMetricValue('fund', fr * 100, (v) => renderFundSpec(v, '8h'));
+          updateMetricValue('fund', fr * 100, (v) => renderFundSpec(v, '8h'), $('m-fund'));
         }
       } else if (stream.endsWith('@aggTrade')) {
         const aid = Number(d.a || 0);
@@ -1270,7 +1278,7 @@ function connectHlStream(mySeq) {
         const fund1h = Number(ctx.funding || 0) * 100;
         updateOiValue(oiK);
         if (Number.isFinite(fund1h)) {
-          updateMetricValue('fund', fund1h, (v) => renderFundSpec(v, '1h'));
+          updateMetricValue('fund', fund1h, (v) => renderFundSpec(v, '1h'), $('m-fund'));
         }
       }
     };
@@ -1544,9 +1552,7 @@ function renderChartBuffers(data, restoreRange = null) {
       chart.scrollToRealtime();
     }
   }
-  setChartLoading(false);
-  triggerChartEnter();
-  scheduleChartHint();
+  requestAnimationFrame(() => setChartFading(false));
 }
 
 function applyBootstrapData(data, mySeq) {
@@ -1600,28 +1606,21 @@ function applyBootstrapData(data, mySeq) {
   lastLevelsComputeTs = Number(lastLevels?.computedAtMs || Date.now());
   lastSrLineSig = '';
 
-  const metricKey = `${curSymbol}:${curMode}:${mySeq}`;
-  const doIntro = metricKey !== lastMetricIntroKey;
-  lastMetricIntroKey = metricKey;
   document.body.classList.add('is-entered');
 
   const fPct = Number(data.meta.fundingPct || 0);
   const fPer = data.meta.fundingPeriod || '8h';
   const oiVal = Number(data.meta.oiK || 0);
 
-  if (doIntro) {
-    if (liveFutLast > 0) prepareMetricCountUp('fut', liveFutLast, renderFutSpec, { delay: 0, el: $('m-fut') });
-    if (liveSpotLast > 0) prepareMetricCountUp('spot', liveSpotLast, renderSpotSpec, { delay: 65, el: $('m-spot') });
-    if (liveFutLast > 0 && liveSpotLast > 0) {
-      prepareMetricCountUp('basis', liveFutLast - liveSpotLast, renderBasisSpec, { delay: 130, el: $('m-basis') });
-    }
-    prepareMetricCountUp('fund', fPct, (v) => renderFundSpec(v, fPer), { delay: 195, el: $('m-fund') });
-    prepareMetricCountUp('oi', oiVal, renderOiSpec, { delay: 260, el: $('m-oi') });
-    if (lastLevels) updateRegimeHeader(lastLevels, true);
-  } else {
-    updateBasisHeader();
-    updateMetricValue('fund', fPct, (v) => renderFundSpec(v, fPer));
-    updateMetricValue('oi', oiVal, renderOiSpec);
+  if (liveFutLast > 0) prepareMetricCountUp('fut', liveFutLast, renderFutSpec, { delay: 0, el: $('m-fut') });
+  if (liveSpotLast > 0) prepareMetricCountUp('spot', liveSpotLast, renderSpotSpec, { delay: 50, el: $('m-spot') });
+  if (liveFutLast > 0 && liveSpotLast > 0) {
+    prepareMetricCountUp('basis', liveFutLast - liveSpotLast, renderBasisSpec, { delay: 100, el: $('m-basis') });
+  }
+  prepareMetricCountUp('fund', fPct, (v) => renderFundSpec(v, fPer), { delay: 150, el: $('m-fund') });
+  prepareMetricCountUp('oi', oiVal, renderOiSpec, { delay: 200, el: $('m-oi') });
+  if (lastLevels) {
+    updateRegimeHeader(lastLevels, $('m-regime')?.dataset.animated !== 'true');
   }
 
   $('l-pcvd').textContent = `${lastP >= 0 ? '+' : ''}${lastP.toFixed(1)}M`;
@@ -1672,7 +1671,7 @@ function applyBootstrapData(data, mySeq) {
     refreshDOM(mySeq);
   }
 
-  if (doIntro) startPreparedMetricCountUps();
+  startPreparedMetricCountUps();
 }
 
 async function bootSession() {
@@ -1689,7 +1688,8 @@ async function bootSession() {
   const hit = clientCache.get(key);
 
   if (hit) {
-    await ensureChart(curInterval);
+    setChartFading(true);
+    await Promise.all([ensureChart(curInterval), reduceMotion ? Promise.resolve() : waitMs(160)]);
     if (mySeq !== sessionSeq) return;
     applyBootstrapData(hit.data, mySeq);
     window.__lastSwitchMs = Number((performance.now() - tClick).toFixed(2));
@@ -1704,14 +1704,14 @@ async function bootSession() {
     return;
   }
 
-  setChartLoading(true, `Loading ${curSymbol} · ${curInterval}`);
+  setChartFading(true, `Loading ${curSymbol} · ${curInterval}`);
   setWsStatus(false, 'LOADING...');
   let data = null;
   try {
     [, data] = await Promise.all([ensureWasm(), fetchBootstrapCached(curSymbol, curInterval, curMode)]);
   } catch (e) {
     if (mySeq !== sessionSeq) return;
-    setChartLoading(false);
+    setChartFading(false);
     setWsStatus(false, `RETRY (${e.message || 'err'})`);
     retryTimer = setTimeout(() => {
       if (mySeq === sessionSeq) bootSession();
@@ -1897,7 +1897,8 @@ async function rebuildChartPreservingView() {
   try {
     vr = chart ? chart.visibleLogicalRange() : null;
   } catch {}
-  await ensureChart(curInterval);
+  setChartFading(true);
+  await Promise.all([ensureChart(curInterval), reduceMotion ? Promise.resolve() : waitMs(160)]);
   if (mySeq !== rebuildSeq) return;
 
   renderChartBuffers(lastBootstrapData, vr);
@@ -1954,16 +1955,14 @@ function initHexBackground() {
 
   const STEP = 56;
   const ROW_H = (STEP * Math.sqrt(3)) / 2;
-  const RADIUS = 240;
+  const RADIUS = 170;
   const hoverSupported = typeof matchMedia !== 'undefined' && matchMedia('(hover: hover)').matches;
 
   let w = 0;
   let h = 0;
   let dpr = 1;
-  let dotColor = 'rgba(13, 14, 19, 0.24)';
-  let ambientColor = 'rgba(13, 14, 19, 0.045)';
-  let lineColor = 'rgba(27, 44, 242, 0.44)';
-  let glowColor = 'rgba(27, 44, 242, 0.065)';
+  let dotColor = '#0d0e13';
+  let ambientColor = 'rgba(13, 14, 19, 0.34)';
   let curX = 0;
   let curY = 0;
   let targetX = 0;
@@ -1976,8 +1975,6 @@ function initHexBackground() {
     const cs = getComputedStyle(document.documentElement);
     dotColor = cs.getPropertyValue('--hex-dot').trim() || dotColor;
     ambientColor = cs.getPropertyValue('--hex-ambient').trim() || ambientColor;
-    lineColor = cs.getPropertyValue('--hex-line').trim() || lineColor;
-    glowColor = cs.getPropertyValue('--hex-glow').trim() || glowColor;
   };
 
   const size = () => {
@@ -1990,103 +1987,58 @@ function initHexBackground() {
   };
 
   const displace = (bx, by) => {
-    if (reduceMotion || energy <= 0.004) return { x: bx, y: by, f: 0 };
+    if (reduceMotion || energy <= 0.004) return { x: bx, y: by };
     const dx = bx - curX;
     const dy = by - curY;
     const dist = Math.hypot(dx, dy);
-    if (dist >= RADIUS || dist < 1e-4) return { x: bx, y: by, f: 0 };
+    if (dist >= RADIUS || dist < 1e-4) return { x: bx, y: by };
     const f = 1 - dist / RADIUS;
-    const push = f * f * 13 * energy;
-    return { x: bx + (dx / dist) * push, y: by + (dy / dist) * push, f };
+    const push = f * f * 3.2 * energy;
+    return { x: bx + (dx / dist) * push, y: by + (dy / dist) * push };
   };
 
   const drawFrame = () => {
     ctx.clearRect(0, 0, w, h);
     const rows = Math.ceil(h / ROW_H) + 2;
     const cols = Math.ceil(w / STEP) + 2;
-
-    if (!reduceMotion && hoverSupported && energy > 0.004) {
-      const grad = ctx.createRadialGradient(curX, curY, 0, curX, curY, RADIUS);
-      grad.addColorStop(0, glowColor);
-      grad.addColorStop(1, 'transparent');
-      ctx.save();
-      ctx.globalAlpha = energy;
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(curX, curY, RADIUS, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
+    const pts = Array.from({ length: rows }, (_, r) => {
+      const shift = (r & 1) * (STEP * 0.5);
+      const by = r * ROW_H;
+      return Array.from({ length: cols }, (_, c) => displace(c * STEP + shift, by));
+    });
 
     ctx.strokeStyle = ambientColor;
     ctx.lineWidth = 0.7;
     ctx.beginPath();
     for (let r = 0; r < rows; r++) {
-      const shift = (r & 1) * (STEP * 0.5);
-      const y0 = r * ROW_H;
-      const nShift = ((r + 1) & 1) * (STEP * 0.5);
-      const y1 = (r + 1) * ROW_H;
       for (let c = 0; c < cols; c++) {
-        const x0 = c * STEP + shift;
-        ctx.moveTo(x0, y0);
-        ctx.lineTo(x0 + STEP, y0);
+        const p = pts[r][c];
+        if (c + 1 < cols) {
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(pts[r][c + 1].x, pts[r][c + 1].y);
+        }
         if (r + 1 < rows) {
           const cR = c + (r & 1);
-          const xR = cR * STEP + nShift;
-          const xL = (cR - 1) * STEP + nShift;
-          ctx.moveTo(x0, y0);
-          ctx.lineTo(xR, y1);
-          ctx.moveTo(x0, y0);
-          ctx.lineTo(xL, y1);
+          const cL = cR - 1;
+          if (cR < cols) {
+            ctx.moveTo(p.x, p.y);
+            ctx.lineTo(pts[r + 1][cR].x, pts[r + 1][cR].y);
+          }
+          if (cL >= 0) {
+            ctx.moveTo(p.x, p.y);
+            ctx.lineTo(pts[r + 1][cL].x, pts[r + 1][cL].y);
+          }
         }
       }
     }
     ctx.stroke();
 
-    if (!reduceMotion && hoverSupported && energy > 0.004) {
-      ctx.strokeStyle = lineColor;
-      ctx.lineWidth = 1.15;
-      const r0 = Math.max(0, Math.floor((curY - RADIUS) / ROW_H) - 1);
-      const r1 = Math.min(rows - 1, Math.ceil((curY + RADIUS) / ROW_H) + 1);
-      const c0 = Math.max(0, Math.floor((curX - RADIUS) / STEP) - 1);
-      const c1 = Math.min(cols - 1, Math.ceil((curX + RADIUS) / STEP) + 1);
-
-      for (let r = r0; r <= r1; r++) {
-        const shift = (r & 1) * (STEP * 0.5);
-        for (let c = c0; c <= c1; c++) {
-          const p = displace(c * STEP + shift, r * ROW_H);
-          if (p.f <= 0) continue;
-          const nbrs = [
-            [r, c + 1],
-            [r + 1, c + (r & 1)],
-            [r + 1, c + (r & 1) - 1],
-          ];
-          for (const [nr, nc] of nbrs) {
-            if (nr < 0 || nr >= rows || nc < 0 || nc >= cols) continue;
-            const nShift = (nr & 1) * (STEP * 0.5);
-            const q = displace(nc * STEP + nShift, nr * ROW_H);
-            const edgeAlpha = Math.max(p.f, q.f) * energy;
-            if (edgeAlpha <= 0.02) continue;
-            ctx.globalAlpha = Math.min(1, edgeAlpha);
-            ctx.beginPath();
-            ctx.moveTo(p.x, p.y);
-            ctx.lineTo(q.x, q.y);
-            ctx.stroke();
-          }
-        }
-      }
-      ctx.globalAlpha = 1;
-    }
-
     ctx.fillStyle = dotColor;
     for (let r = 0; r < rows; r++) {
-      const shift = (r & 1) * (STEP * 0.5);
-      const by = r * ROW_H;
       for (let c = 0; c < cols; c++) {
-        const p = displace(c * STEP + shift, by);
-        const rad = 1.5 + p.f * 1.2 * energy;
+        const p = pts[r][c];
         ctx.beginPath();
-        ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, 1.35, 0, Math.PI * 2);
         ctx.fill();
       }
     }
@@ -2152,44 +2104,31 @@ function initHexBackground() {
   };
 }
 
-let chartHintShownOnce = false;
-let chartHintHideTimer = null;
-let chartHintShowTimer = null;
-let chartHintVisibleAt = 0;
-
-function dismissChartHint() {
-  const hint = $('chart-hint');
-  if (chartHintHideTimer) { clearTimeout(chartHintHideTimer); chartHintHideTimer = null; }
-  if (chartHintShowTimer) { clearTimeout(chartHintShowTimer); chartHintShowTimer = null; }
-  if (!hint || hint.classList.contains('is-dismissed')) return;
-  hint.classList.remove('is-visible');
-  hint.classList.add('is-dismissed');
-}
-
-function scheduleChartHint() {
-  if (chartHintShownOnce) return;
-  chartHintShownOnce = true;
+function initChartHint() {
   const hint = $('chart-hint');
   if (!hint) return;
-  chartHintShowTimer = setTimeout(() => {
-    chartHintShowTimer = null;
-    if (hint.classList.contains('is-dismissed')) return;
-    hint.classList.add('is-visible');
-    chartHintVisibleAt = performance.now();
-    chartHintHideTimer = setTimeout(dismissChartHint, 5500);
-  }, 480);
-}
+  let idleTimer = null;
+  let lastMoveTs = 0;
 
-function initChartHint() {
-  const vp = document.querySelector('.chart-viewport');
-  if (!vp) return;
-  vp.addEventListener('pointerdown', dismissChartHint, { passive: true, once: true });
-  vp.addEventListener('wheel', dismissChartHint, { passive: true, once: true });
-  vp.addEventListener('pointermove', () => {
-    if (chartHintVisibleAt > 0 && performance.now() - chartHintVisibleAt >= 900) {
-      dismissChartHint();
-    }
+  const markActive = () => {
+    hint.classList.remove('is-idle');
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      idleTimer = null;
+      if (!document.hidden) hint.classList.add('is-idle');
+    }, 3000);
+  };
+
+  markActive();
+  window.addEventListener('pointermove', () => {
+    const now = performance.now();
+    if (!hint.classList.contains('is-idle') && now - lastMoveTs < 120) return;
+    lastMoveTs = now;
+    markActive();
   }, { passive: true });
+  for (const evName of ['pointerdown', 'wheel', 'keydown', 'touchstart', 'scroll']) {
+    window.addEventListener(evName, markActive, { passive: true });
+  }
 }
 
 function initLabChrome() {

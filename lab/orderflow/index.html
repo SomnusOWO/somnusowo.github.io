@@ -11,7 +11,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="modulepreload" href="./wasm/ferrochart_wasm.js" />
   <link rel="preload" href="./wasm/ferrochart_wasm_bg.wasm" as="fetch" crossorigin="anonymous" />
-  <link rel="stylesheet" href="./style.css?v=9" />
+  <link rel="stylesheet" href="./style.css?v=10" />
 </head>
 <body>
   <canvas class="bg-hex" id="bg-hex" aria-hidden="true"></canvas>
@@ -25,7 +25,7 @@
 
     <div class="of-actions">
       <div class="status-pill reconnecting" id="ws-status" role="status" aria-live="polite">
-        <span class="status-dot" aria-hidden="true"></span>
+        <span class="status-dot live-dot" aria-hidden="true"></span>
         <span class="status-text" id="ws-status-text">CONNECTING</span>
       </div>
       <div class="capsule-group" id="theme-group" role="group" aria-label="Color theme">
@@ -54,17 +54,17 @@
   </header>
 
   <main class="wrap">
-    <dl class="spec-strip">
-      <div class="spec-item" style="--i:0"><dt>HL Perp</dt><dd id="m-fut">--</dd></div>
-      <div class="spec-item" style="--i:1"><dt>Spot</dt><dd id="m-spot">--</dd></div>
-      <div class="spec-item" style="--i:2"><dt>Basis</dt><dd id="m-basis">--</dd></div>
-      <div class="spec-item" style="--i:3"><dt>Funding</dt><dd id="m-fund">--</dd></div>
-      <div class="spec-item" style="--i:4"><dt>Open Interest</dt><dd id="m-oi">--</dd></div>
+    <dl class="spec-strip section section--1">
+      <div class="spec-item" style="--i:0"><dt>HL Perp</dt><dd id="m-fut">0</dd></div>
+      <div class="spec-item" style="--i:1"><dt>Spot</dt><dd id="m-spot">0</dd></div>
+      <div class="spec-item" style="--i:2"><dt>Basis</dt><dd id="m-basis">0</dd></div>
+      <div class="spec-item" style="--i:3"><dt>Funding</dt><dd id="m-fund">0</dd></div>
+      <div class="spec-item" style="--i:4"><dt>Open Interest</dt><dd id="m-oi">0</dd></div>
       <div class="spec-item" style="--i:5"><dt>Regime · EMA50</dt><dd id="m-regime">--</dd></div>
       <div class="spec-item" style="--i:6"><dt>Feed</dt><dd id="m-src">--</dd></div>
     </dl>
 
-    <div class="control-dock">
+    <div class="control-dock section section--2">
       <div class="dock-left">
         <div class="capsule-group" id="sym-group">
           <button class="btn active" data-sym="ETHUSDT" type="button">ETHUSDT</button>
@@ -102,7 +102,7 @@
     </div>
 
     <section class="stage" aria-label="Interactive Order-Flow Terminal">
-      <div class="chart-card">
+      <div class="chart-card section section--3">
         <div class="chart-viewport">
           <div class="pane-legend" id="pane-legend">
             <span><strong class="leg-p0">Pane0:</strong> HL Candles + VWAP/EMA</span>
@@ -123,7 +123,7 @@
         </div>
       </div>
 
-      <aside class="sidebar">
+      <aside class="sidebar section section--4">
         <div class="panel-card">
           <div class="card-hdr">
             <span class="card-title">( DOM · $M )</span>
@@ -170,7 +170,7 @@
       <i>+</i><i>+</i><span>Empirical S/R &amp; LVN Matrix</span><i>+</i><i>+</i>
     </div>
 
-    <section class="levels-section" id="levels">
+    <section class="levels-section section section--5" id="levels">
       <div class="levels-head">
         <div class="label">( Empirical Levels )</div>
         <div>
@@ -218,6 +218,6 @@
     </div>
   </footer>
 
-  <script type="module" src="./app.js?v=9"></script>
+  <script type="module" src="./app.js?v=10"></script>
 </body>
 </html>
