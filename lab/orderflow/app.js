@@ -1,12 +1,13 @@
 import init, { FerroChart } from './wasm/ferrochart_wasm.js';
-import { computeLevels } from './levels.js';
+import { computeLevels } from './levels.js?v=6';
 import {
   INTERVAL_MS,
   SYM_CFG,
   buildBootstrapData,
   buildDomData,
   pollBinanceFuturesLive,
-} from './data.js';
+  refreshLevelInputs,
+} from './data.js?v=6';
 
 const CHART_PALETTES = {
   light: {
@@ -126,8 +127,11 @@ let spotWs = null;
 let domTimer = null;
 let liveTimer = null;
 let levelsTimer = null;
+let levelInputsTimer = null;
 let retryTimer = null;
 let sessionSeq = 0;
+let lastLevelsComputeTs = 0;
+let lastSrLineSig = '';
 
 let lastBootstrapData = null;
 let lastLevels = null;
@@ -215,6 +219,7 @@ function updatePaneLegend(bnActive) {
 }
 
 function clearSR() {
+  lastSrLineSig = '';
   if (!chart) return;
   for (const ln of srLines) {
     try { ln.remove(); } catch {}
@@ -297,7 +302,7 @@ function renderLevelsMatrix(levels) {
   if (!gridEl) return;
 
   if (!levels) {
-    if (noteEl) noteEl.textContent = 'Computing 730D structural volume profile & volatility regime…';
+    if (noteEl) noteEl.textContent = 'Computing live levels…';
     if (metaEl) metaEl.textContent = '--';
     gridEl.innerHTML = '';
     return;
@@ -306,7 +311,12 @@ function renderLevelsMatrix(levels) {
   if (noteEl) noteEl.textContent = levels.regimeNote || '--';
   if (metaEl) {
     const sign = Number(levels.ema50DistPct || 0) >= 0 ? '+' : '';
-    metaEl.textContent = `${levels.vpvrSource || '--'} · ATR1D ${fmtPx(levels.atr1d)} · EMA50 ${fmtPx(levels.ema50)} (${sign}${Number(levels.ema50DistPct || 0).toFixed(2)}%)`;
+    const tsDate = new Date(Number(levels.computedAtMs || Date.now()));
+    const liveClock = [tsDate.getHours(), tsDate.getMinutes(), tsDate.getSeconds()]
+      .map((n) => String(n).padStart(2, '0'))
+      .join(':');
+    const msPart = Number.isFinite(Number(levels.computeMs)) ? ` · ${Number(levels.computeMs).toFixed(1)}ms` : '';
+    metaEl.textContent = `${levels.vpvrSource || '--'} · ATR1D ${fmtPx(levels.atr1d)} · EMA50 ${fmtPx(levels.ema50)} (${sign}${Number(levels.ema50DistPct || 0).toFixed(2)}%) · Live ${liveClock}${msPart}`;
   }
 
   const cards = [];
@@ -353,7 +363,7 @@ function renderLevelsMatrix(levels) {
         </div>
         <div class="lvl-mid">${esc(fmtPx(l.lo))} – ${esc(fmtPx(l.hi))}</div>
         <div class="lvl-range">Mid ${esc(fmtPx(l.mid))} · <strong>${dist >= 0 ? '+' : ''}${dist.toFixed(2)}%</strong></div>
-        <div class="lvl-tags"><span class="lvl-tag lvl-tag--warn">${esc(l.note || 'Low-volume acceleration zone')}</span></div>
+        <div class="lvl-tags"><span class="lvl-tag lvl-tag--warn">${esc(l.tag || 'Q25 Volume Gap')}</span></div>
       </article>
     `);
   }
@@ -369,7 +379,7 @@ function renderLevelsMatrix(levels) {
         </div>
         <div class="lvl-mid">${esc(fmtPx(ta.price))}</div>
         <div class="lvl-range">${ta.side === 'support' ? 'Bid Support' : 'Overhead Supply'} · <strong>${dist >= 0 ? '+' : ''}${dist.toFixed(2)}%</strong></div>
-        <div class="lvl-tags"><span class="lvl-tag">${esc(ta.note || '1H passive bid absorption confluence')}</span></div>
+        <div class="lvl-tags"><span class="lvl-tag">${esc(ta.tag || '1H Passive Bid')}</span></div>
       </article>
     `);
   }
@@ -377,14 +387,32 @@ function renderLevelsMatrix(levels) {
   gridEl.innerHTML = cards.join('');
 }
 
+function buildSrSignature(levels) {
+  if (!levels) return '';
+  const fmtZ = (z) => `${z.label}:${z.lo}:${z.hi}:${z.mid}:${(z.tags || []).join(',')}`;
+  const resSig = (levels.resistances || []).map(fmtZ).join('|');
+  const supSig = (levels.supports || []).map(fmtZ).join('|');
+  const lvnSig = levels.lvn ? `${levels.lvn.lo}:${levels.lvn.hi}:${levels.lvn.mid}` : '';
+  const taSig = levels.tacticalAbsorption ? `${levels.tacticalAbsorption.price}` : '';
+  return `${curTheme}::${resSig}::${supSig}::${lvnSig}::${taSig}`;
+}
+
 function renderLevels(levels) {
-  clearSR();
   updateRegimeHeader(levels);
   renderLevelsMatrix(levels);
-  if (chart && srLayerId !== null) {
+  if (!chart || !candlesSeries || !showSR || !levels) {
+    clearSR();
+    return;
+  }
+
+  const srSig = buildSrSignature(levels);
+  if (srSig === lastSrLineSig && srLines.length > 0) return;
+
+  clearSR();
+  lastSrLineSig = srSig;
+  if (srLayerId !== null) {
     try { chart.invalidateLayer(srLayerId); } catch {}
   }
-  if (!chart || !candlesSeries || !showSR || !levels) return;
 
   const drawnPrices = [];
   const minGap = Math.max(Number(levels.atr1d || 0) * 0.28, Number(levels.curPx || 0) * 0.015);
@@ -403,7 +431,7 @@ function renderLevels(levels) {
   const ress = Array.isArray(levels.resistances) ? levels.resistances : [];
   ress.forEach((r, idx) => {
     const [color, lineWidth] = pal.resLine[idx] || pal.resLine[pal.resLine.length - 1];
-    const tagStr = Array.isArray(r.tags) ? r.tags.slice(0, 2).join('·') : '';
+    const tagStr = Array.isArray(r.tags) ? r.tags.slice(0, 2).join(' · ') : '';
     drawLine({
       price: r.mid,
       title: `${r.label}${tagStr ? ' · ' + tagStr : ''}`,
@@ -418,7 +446,7 @@ function renderLevels(levels) {
     const [color, lineWidth] = pal.supLine[idx] || pal.supLine[pal.supLine.length - 1];
     const tags = Array.isArray(s.tags) ? s.tags : [];
     const mainTags = tags.filter((t) => t !== 'Sweep Risk').slice(0, 2).join(' · ');
-    const warn = tags.includes('Sweep Risk') ? ' ⚠Sweep' : '';
+    const warn = tags.includes('Sweep Risk') ? ' ⚠ Sweep' : '';
     drawLine({
       price: s.mid,
       title: `${s.label}${mainTags ? ' · ' + mainTags : ''}${warn}`,
@@ -460,6 +488,7 @@ function refreshLevelsLocal() {
   if (!cachedDailyBars.length || liveFutLast <= 0) return;
   try {
     const cfg = SYM_CFG[curSymbol] || { hl: curSymbol };
+    lastLevelsComputeTs = Date.now();
     lastLevels = computeLevels({
       symbol: curSymbol,
       curPx: liveFutLast,
@@ -475,6 +504,28 @@ function refreshLevelsLocal() {
   }
 }
 
+function maybeRefreshLevelsOnTick() {
+  if (!cachedDailyBars.length || liveFutLast <= 0) return;
+  if (Date.now() - lastLevelsComputeTs >= 5000) {
+    refreshLevelsLocal();
+  }
+}
+
+async function refreshLevelInputsLive(mySeq) {
+  const sym = curSymbol;
+  const mode = curMode;
+  try {
+    const res = await refreshLevelInputs(sym, mode);
+    if (!res || mySeq !== sessionSeq || curSymbol !== sym || curMode !== mode) return;
+    if (res.dailyBars) cachedDailyBars = res.dailyBars;
+    if (res.spot1h) cachedSpot1h = res.spot1h;
+    if (res.perp1h) cachedBn1h = res.perp1h;
+    refreshLevelsLocal();
+  } catch (e) {
+    console.warn('live level inputs refresh err:', e);
+  }
+}
+
 function closeSocketsAndTimers() {
   if (hlWs) {
     try { hlWs.close(); } catch {}
@@ -487,6 +538,7 @@ function closeSocketsAndTimers() {
   if (domTimer) { clearInterval(domTimer); domTimer = null; }
   if (liveTimer) { clearInterval(liveTimer); liveTimer = null; }
   if (levelsTimer) { clearInterval(levelsTimer); levelsTimer = null; }
+  if (levelInputsTimer) { clearInterval(levelInputsTimer); levelInputsTimer = null; }
   if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
   hlWsOpen = false;
   spotWsOpen = false;
@@ -577,6 +629,7 @@ async function refreshDOM(mySeq) {
     const data = await buildDomData(sym, mode, true);
     if (!data || mySeq !== sessionSeq || curSymbol !== sym) return;
     renderDOM(data);
+    refreshLevelsLocal();
   } catch (e) {
     console.warn('dom poll err:', e);
   }
@@ -678,6 +731,7 @@ async function pollLiveBinance(mySeq) {
         }
         liveFutLast = cur.close;
         updateBasisHeader();
+        maybeRefreshLevelsOnTick();
       }
 
       // Align Delta/CVD strictly with rendered candle timestamps <= lastFutBarTime
@@ -797,6 +851,7 @@ function connectHlStream(mySeq) {
         }
         liveFutLast = c;
         updateBasisHeader();
+        maybeRefreshLevelsOnTick();
 
         if (!curBnFutActive) {
           const pal = CHART_PALETTES[curTheme] || CHART_PALETTES.light;
@@ -951,6 +1006,7 @@ async function ensureChart(interval) {
     overlayKind = '';
     srLayerId = null;
     srLines = [];
+    lastSrLineSig = '';
   }
   const pal = CHART_PALETTES[curTheme] || CHART_PALETTES.light;
   const canvas = $('chart-canvas');
@@ -1225,6 +1281,8 @@ function applyBootstrapData(data, mySeq) {
 
   lastInitialVisibleCount = data.initialVisibleCount || 160;
   lastLevels = data.levels || null;
+  lastLevelsComputeTs = Number(lastLevels?.computedAtMs || Date.now());
+  lastSrLineSig = '';
 
   renderChartBuffers(lastBootstrapData);
 
@@ -1290,7 +1348,8 @@ function startLiveStreams(mySeq) {
     liveTimer = setInterval(() => pollLiveBinance(mySeq), 5000);
   }
   domTimer = setInterval(() => refreshDOM(mySeq), 15_000);
-  levelsTimer = setInterval(() => refreshLevelsLocal(), 60_000);
+  levelsTimer = setInterval(() => refreshLevelsLocal(), 30_000);
+  levelInputsTimer = setInterval(() => refreshLevelInputsLive(mySeq), 300_000);
   schedulePrefetch(curSymbol, curInterval, curMode);
 }
 

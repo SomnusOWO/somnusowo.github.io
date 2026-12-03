@@ -288,7 +288,7 @@ export function detectLvnZone(bars, curPx, atr1d) {
     mid: roundPx(mid, curPx),
     distPct: roundPct(((mid - curPx) / curPx) * 100),
     bins: bestRun.length,
-    note: 'LVN vacuum zone (empirically amplifies volatility on breakdown)',
+    tag: 'Q25 Volume Gap',
   };
 }
 
@@ -361,7 +361,7 @@ export function compute1hSignals(perp1hBars, spot1hBars, curPx, atr1d) {
         strength: Number(tSt.toFixed(2)),
         distPct: roundPct(((tPx - curPx) / curPx) * 100),
         side: tPx <= curPx ? 'support' : 'overhead',
-        note: '1H passive bid absorption confluence',
+        tag: '1H Passive Bid',
       };
     }
   }
@@ -460,6 +460,7 @@ export function computeLevels({
   spot1hBars = [],
   domData = null,
 }) {
+  const t0 = typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
   const sym = String(symbol || '').toUpperCase();
   if (!Number.isFinite(curPx) || curPx <= 0) {
     throw new Error(`Invalid current price curPx=${curPx} for ${sym}`);
@@ -489,9 +490,7 @@ export function computeLevels({
   const uptrend = curPx >= ema50;
   const regime = uptrend ? 'UPTREND' : 'DOWNTREND';
   const sign = ema50DistPct >= 0 ? '+' : '';
-  const regimeNote = uptrend
-    ? `Close >= EMA50 (${sign}${ema50DistPct.toFixed(1)}%) · Bullish regime: prioritize VPVR HVN + round-level confluence on pullbacks`
-    : `Close < EMA50 (${sign}${ema50DistPct.toFixed(1)}%) · Bearish regime: isolated prior lows carry negative expectancy; wait for spot / 1H absorption confluence`;
+  const regimeNote = `${uptrend ? 'Bullish' : 'Bearish'} · Close ${sign}${ema50DistPct.toFixed(2)}% vs EMA50`;
 
   const binW = Math.max(0.22 * atr1d, 1e-6);
   let { bins: bins365, minL: min365, maxH: max365 } = allocateVpvrBodyDecay(bars, 365, binW, {
@@ -656,6 +655,7 @@ export function computeLevels({
   const supports = selectBandZones(supCands, { side: 'support', curPx, atr1d, maxCount: 3 });
   const resistances = selectBandZones(resCands, { side: 'resistance', curPx, atr1d, maxCount: 2 });
   const lvn = detectLvnZone(bars, curPx, atr1d);
+  const t1 = typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
 
   return {
     symbol: sym,
@@ -670,6 +670,7 @@ export function computeLevels({
     resistances,
     lvn,
     tacticalAbsorption,
+    computeMs: Number(Math.max(0, t1 - t0).toFixed(2)),
     computedAtMs: Date.now(),
   };
 }

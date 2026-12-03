@@ -1,7 +1,7 @@
 // Hybrid Dual-Source (Hyperliquid + Binance Futures/Vision) data engine & DOM persistence.
 // Pure ES module safe for both browser execution and Node.js testing.
 
-import { computeLevels, roundPx } from './levels.js';
+import { computeLevels, roundPx } from './levels.js?v=6';
 
 export const INTERVAL_MS = {
   '1m': 60_000,
@@ -252,8 +252,8 @@ export async function postHlInfo(payload, timeoutMs = 8000) {
   }
 }
 
-export async function fetchHlCandles(coin, interval, count) {
-  if (interval === '1d' && count >= 700) {
+export async function fetchHlCandles(coin, interval, count, force = false) {
+  if (!force && interval === '1d' && count >= 700) {
     const hit = _hlDailyCache.get(coin);
     if (hit && Date.now() - hit.ts < 300_000) {
       return hit.bars;
@@ -597,10 +597,10 @@ export async function buildDomData(symbol, mode = 'hybrid', forceFresh = false) 
   return result;
 }
 
-async function fetchCachedBn1h(kind, symbol) {
+async function fetchCachedBn1h(kind, symbol, force = false) {
   const key = `${kind}:${symbol}`;
   const hit = _bn1hCache.get(key);
-  if (hit && Date.now() - hit.ts < 60_000) return hit.bars;
+  if (!force && hit && Date.now() - hit.ts < 60_000) return hit.bars;
   const raw =
     kind === 'perp'
       ? await fetchBnFutJson(`/fapi/v1/klines?symbol=${symbol}&interval=1h&limit=400`)
@@ -897,4 +897,19 @@ export async function pollBinanceFuturesLive(symbol, interval, sinceAggId = 0) {
   }
 
   return { klines, oiK, fundingPct, lastAggId: maxAggId, trades };
+}
+
+export async function refreshLevelInputs(symbol, mode = 'hybrid') {
+  const cfg = SYM_CFG[symbol] || { hl: symbol.replace(/USDT$/, ''), bn: symbol };
+  const wantBn = mode === 'hybrid' && !bnFutBlocked;
+  const [dailyRes, spotRes, perpRes] = await Promise.all([
+    fetchHlCandles(cfg.hl, '1d', 730, true),
+    fetchCachedBn1h('spot', cfg.bn, true),
+    wantBn ? fetchCachedBn1h('perp', cfg.bn, true) : Promise.resolve([]),
+  ]);
+  return {
+    dailyBars: Array.isArray(dailyRes) && dailyRes.length ? dailyRes : null,
+    spot1h: Array.isArray(spotRes) && spotRes.length ? spotRes : null,
+    perp1h: Array.isArray(perpRes) && perpRes.length ? perpRes : null,
+  };
 }
