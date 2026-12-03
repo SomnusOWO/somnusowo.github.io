@@ -156,19 +156,19 @@ function fmtPx(px) {
 
 function setWsStatus(live, label) {
   const el = $('ws-status');
-  el.textContent = label || (live ? '● LIVE' : '○ 重連中');
+  el.textContent = label || (live ? '● LIVE' : '○ RECONNECTING');
   el.classList.toggle('reconnecting', !live);
 }
 
 function syncLiveBadge() {
   if (hlWsOpen && (futLiveOk || spotWsOpen)) {
-    setWsStatus(true, curMode === 'hl' ? '● HL LIVE' : '● LIVE 雙源');
+    setWsStatus(true, curMode === 'hl' ? '● HL LIVE' : '● LIVE DUAL');
   } else if (hlWsOpen) {
     setWsStatus(true, curBnFutActive ? '● HL WS' : '● HL LIVE');
   } else if (futLiveOk || spotWsOpen) {
     setWsStatus(true, '● LIVE (REST)');
   } else {
-    setWsStatus(false, '○ 重連中');
+    setWsStatus(false, '○ RECONNECTING');
   }
 }
 
@@ -186,9 +186,9 @@ function updateBasisHeader() {
 }
 
 function updatePaneLegend(bnActive) {
-  $('l-p1-lbl').textContent = bnActive ? '永續Delta($M)' : 'HL流量 proxy($M)';
-  $('l-p2-lbl').textContent = bnActive ? 'BN永續CVD' : 'HL累積流量';
-  $('l-p3-lbl').textContent = bnActive ? 'BN OI(k)' : 'HL OI(k)';
+  $('l-p1-lbl').textContent = bnActive ? 'Perp Delta ($M)' : 'HL Flow Proxy ($M)';
+  $('l-p2-lbl').textContent = bnActive ? 'BN Perp CVD' : 'HL Cumul. Flow';
+  $('l-p3-lbl').textContent = bnActive ? 'BN OI (k)' : 'HL OI (k)';
 }
 
 function clearSR() {
@@ -214,7 +214,7 @@ function updateRegimeHeader(levels) {
   const isUp = levels.regime === 'UPTREND';
   const dist = Number(levels.ema50DistPct || 0);
   const sign = dist >= 0 ? '+' : '';
-  el.textContent = `${isUp ? '多頭' : '空頭'} ${sign}${dist.toFixed(1)}%`;
+  el.textContent = `${isUp ? 'Bull' : 'Bear'} ${sign}${dist.toFixed(1)}%`;
   el.className = isUp ? 'pos' : 'neg';
   el.title = `${levels.regimeNote || ''} | ${levels.vpvrSource || ''} | ATR1D ${fmtPx(levels.atr1d)} | EMA50 ${fmtPx(levels.ema50)}`;
 }
@@ -274,7 +274,7 @@ function renderLevelsMatrix(levels) {
   if (!gridEl) return;
 
   if (!levels) {
-    if (noteEl) noteEl.textContent = '載入 730D 結構實量與即時波動結構中…';
+    if (noteEl) noteEl.textContent = 'Computing 730D structural volume profile & volatility regime…';
     if (metaEl) metaEl.textContent = '--';
     gridEl.innerHTML = '';
     return;
@@ -293,7 +293,7 @@ function renderLevelsMatrix(levels) {
     cards.push(`
       <article class="lvl-card">
         <div class="lvl-top">
-          <span class="lvl-kind lvl-kind--res">${esc(r.label)} · 壓力</span>
+          <span class="lvl-kind lvl-kind--res">${esc(r.label)} · Resistance</span>
           <span class="lvl-score">${Number(r.score || 0)}/100</span>
         </div>
         <div class="lvl-mid">${esc(fmtPx(r.mid))}</div>
@@ -309,12 +309,12 @@ function renderLevelsMatrix(levels) {
     cards.push(`
       <article class="lvl-card">
         <div class="lvl-top">
-          <span class="lvl-kind lvl-kind--sup">${esc(s.label)} · 支撐</span>
+          <span class="lvl-kind lvl-kind--sup">${esc(s.label)} · Support</span>
           <span class="lvl-score">${Number(s.score || 0)}/100</span>
         </div>
         <div class="lvl-mid">${esc(fmtPx(s.mid))}</div>
         <div class="lvl-range">${esc(fmtPx(s.lo))} – ${esc(fmtPx(s.hi))} · <strong class="pos">${dist >= 0 ? '+' : ''}${dist.toFixed(2)}%</strong></div>
-        <div class="lvl-tags">${(s.tags || []).map((t) => `<span class="lvl-tag ${t === '前低防掃針' ? 'lvl-tag--warn' : ''}">${esc(t)}</span>`).join('')}</div>
+        <div class="lvl-tags">${(s.tags || []).map((t) => `<span class="lvl-tag ${t === 'Sweep Risk' ? 'lvl-tag--warn' : ''}">${esc(t)}</span>`).join('')}</div>
       </article>
     `);
   }
@@ -325,12 +325,12 @@ function renderLevelsMatrix(levels) {
     cards.push(`
       <article class="lvl-card">
         <div class="lvl-top">
-          <span class="lvl-kind lvl-kind--lvn">LVN 真空帶</span>
+          <span class="lvl-kind lvl-kind--lvn">LVN Vacuum</span>
           <span class="lvl-score">${Number(l.bins || 0)} bins</span>
         </div>
         <div class="lvl-mid">${esc(fmtPx(l.lo))} – ${esc(fmtPx(l.hi))}</div>
-        <div class="lvl-range">中心 ${esc(fmtPx(l.mid))} · <strong>${dist >= 0 ? '+' : ''}${dist.toFixed(2)}%</strong></div>
-        <div class="lvl-tags"><span class="lvl-tag lvl-tag--warn">${esc(l.note || '低量加速區')}</span></div>
+        <div class="lvl-range">Mid ${esc(fmtPx(l.mid))} · <strong>${dist >= 0 ? '+' : ''}${dist.toFixed(2)}%</strong></div>
+        <div class="lvl-tags"><span class="lvl-tag lvl-tag--warn">${esc(l.note || 'Low-volume acceleration zone')}</span></div>
       </article>
     `);
   }
@@ -341,12 +341,12 @@ function renderLevelsMatrix(levels) {
     cards.push(`
       <article class="lvl-card">
         <div class="lvl-top">
-          <span class="lvl-kind lvl-kind--abs">1H 吸籌共振</span>
-          <span class="lvl-score">強度 ${Number(ta.strength || 0).toFixed(2)}</span>
+          <span class="lvl-kind lvl-kind--abs">1H Absorption</span>
+          <span class="lvl-score">Strength ${Number(ta.strength || 0).toFixed(2)}</span>
         </div>
         <div class="lvl-mid">${esc(fmtPx(ta.price))}</div>
-        <div class="lvl-range">${ta.side === 'support' ? '下方承接' : '上方換手'} · <strong>${dist >= 0 ? '+' : ''}${dist.toFixed(2)}%</strong></div>
-        <div class="lvl-tags"><span class="lvl-tag">${esc(ta.note || '1H 被動買單吸籌共振點')}</span></div>
+        <div class="lvl-range">${ta.side === 'support' ? 'Bid Support' : 'Overhead Supply'} · <strong>${dist >= 0 ? '+' : ''}${dist.toFixed(2)}%</strong></div>
+        <div class="lvl-tags"><span class="lvl-tag">${esc(ta.note || '1H passive bid absorption confluence')}</span></div>
       </article>
     `);
   }
@@ -394,8 +394,8 @@ function renderLevels(levels) {
   sups.forEach((s, idx) => {
     const [color, lineWidth] = pal.supLine[idx] || pal.supLine[pal.supLine.length - 1];
     const tags = Array.isArray(s.tags) ? s.tags : [];
-    const mainTags = tags.filter((t) => t !== '前低防掃針').slice(0, 2).join('·');
-    const warn = tags.includes('前低防掃針') ? ' ⚠前低' : '';
+    const mainTags = tags.filter((t) => t !== 'Sweep Risk').slice(0, 2).join(' · ');
+    const warn = tags.includes('Sweep Risk') ? ' ⚠Sweep' : '';
     drawLine({
       price: s.mid,
       title: `${s.label}${mainTags ? ' · ' + mainTags : ''}${warn}`,
@@ -424,7 +424,7 @@ function renderLevels(levels) {
     if (isClear(ta.price)) {
       drawLine({
         price: ta.price,
-        title: '1H 吸籌',
+        title: '1H Abs',
         color: pal.absLine,
         lineStyle: 'dotted',
         lineWidth: 1.1,
@@ -479,12 +479,12 @@ function renderDOM(data) {
   const lblEl = $('imb-spot-lbl');
   if (lblEl) {
     if (cov && cov.degraded) {
-      lblEl.textContent = 'Spot 降級(限流)';
-      lblEl.title = 'Binance Vision Spot 暫無資料';
+      lblEl.textContent = 'Spot Degraded (Rate Limit)';
+      lblEl.title = 'Binance Vision Spot unavailable';
     } else if (cov) {
-      const ageTag = cov.deepBookAgeSec != null ? `深${Math.round(cov.deepBookAgeSec)}s` : '近檔';
+      const ageTag = cov.deepBookAgeSec != null ? `D${Math.round(cov.deepBookAgeSec)}s` : 'Near';
       lblEl.textContent = `Spot -${Number(cov.downPct || 0).toFixed(1)}%/+${Number(cov.upPct || 0).toFixed(1)}% (${ageTag})`;
-      lblEl.title = `現貨掛單覆蓋 [${fmtPx(cov.minBid)} ~ ${fmtPx(cov.maxAsk)}] · 瀏覽器本地快照數 ${data.snapshotCount || 0}`;
+      lblEl.title = `Spot book coverage [${fmtPx(cov.minBid)} ~ ${fmtPx(cov.maxAsk)}] · ${data.snapshotCount || 0} local snapshots`;
     } else {
       lblEl.textContent = 'Spot ±5% Imb';
     }
@@ -500,7 +500,7 @@ function renderDOM(data) {
     sEl.textContent = `${sImb.imbPct >= 0 ? '+' : ''}${sImb.imbPct}% ($${sImb.bidM}M / $${sImb.askM}M)`;
     sEl.className = `v ${sImb.imbPct >= 0 ? 'pos' : 'neg'}`;
   } else {
-    sEl.textContent = '現貨REST冷卻';
+    sEl.textContent = 'Spot REST Cooldown';
     sEl.className = 'v';
   }
 
@@ -510,11 +510,11 @@ function renderDOM(data) {
     fEl.className = `v ${fImb.imbPct >= 0 ? 'pos' : 'neg'}`;
   }
 
-  const snapInfo = Number(data.snapshotCount || 0) > 0 ? ` · ${data.snapshotCount}快照` : '';
-  const srcName = data.perpSource === 'HL' ? 'HL l2Book' : 'BN永續';
+  const snapInfo = Number(data.snapshotCount || 0) > 0 ? ` · ${data.snapshotCount} snaps` : '';
+  const srcName = data.perpSource === 'HL' ? 'HL l2Book' : 'BN Perp';
   $('dom-sub').textContent = data.spotDegraded
-    ? `僅顯示 ${srcName} DOM${snapInfo}`
-    : `深綠/橘=現貨 · 亮綠/紅=${srcName}${snapInfo}`;
+    ? `Showing ${srcName} DOM only${snapInfo}`
+    : `Dark = Spot · Bright = ${srcName}${snapInfo}`;
 
   const maxVol = Math.max(1.0, ...data.rows.map((r) => Math.max(r.totBidM, r.totAskM)));
   const list = $('dom-list');
@@ -526,10 +526,10 @@ function renderDOM(data) {
     const valTxt = r.totBidM >= r.totAskM ? `+${r.totBidM.toFixed(1)}M` : `-${r.totAskM.toFixed(1)}M`;
     const cls = r.totBidM >= r.totAskM ? 'pos' : 'neg';
     let badgeHtml = '';
-    if (r.wallState === 'SOLID') badgeHtml = '<span class="wall-badge wall-solid">實</span>';
-    else if (r.wallState === 'FLASH') badgeHtml = '<span class="wall-badge wall-flash">閃</span>';
-    else if (r.wallState === 'NEW') badgeHtml = '<span class="wall-badge wall-new">新</span>';
-    const persTip = `Bid持續率 ${(Number(r.bidPersist || 0) * 100).toFixed(0)}% / Ask持續率 ${(Number(r.askPersist || 0) * 100).toFixed(0)}% (本地 ${data.snapshotCount || 0} 次快照，累積 3 次開始辨識實/閃)`;
+    if (r.wallState === 'SOLID') badgeHtml = '<span class="wall-badge wall-solid">SOLID</span>';
+    else if (r.wallState === 'FLASH') badgeHtml = '<span class="wall-badge wall-flash">FLASH</span>';
+    else if (r.wallState === 'NEW') badgeHtml = '<span class="wall-badge wall-new">NEW</span>';
+    const persTip = `Bid persistence ${(Number(r.bidPersist || 0) * 100).toFixed(0)}% / Ask persistence ${(Number(r.askPersist || 0) * 100).toFixed(0)}% (${data.snapshotCount || 0} local snapshots; SOLID/FLASH activates at 3)`;
     return `
       <div class="dom-row ${r.isCurrent ? 'cur' : ''}" title="${persTip}">
         <span class="dom-px">${r.label}</span>
@@ -576,7 +576,7 @@ function pushTape(venue, isSell, price, qty, tsMs = Date.now()) {
     k: notional / 1000,
   });
   if (tapeRows.length > 40) tapeRows.length = 40;
-  $('tape-count').textContent = `${largePrintCount} 筆大單`;
+  $('tape-count').textContent = `${largePrintCount} prints`;
   $('tape-list').innerHTML = tapeRows.map((r) => {
     const badgeCls = r.venue === 'HL' ? 'badge-hl' : r.venue === 'PERP' ? 'badge-perp' : 'badge-spot';
     return `
@@ -1151,13 +1151,13 @@ function applyBootstrapData(data, mySeq) {
   const srcEl = $('m-src');
   const st = data.sourceStats || {};
   if (data.bnFutBlocked) {
-    srcEl.textContent = 'HL+Vision(451降級)';
+    srcEl.textContent = 'HL+Vision (451 fallback)';
     srcEl.className = 'neg';
   } else if (data.bnFutActive) {
-    srcEl.textContent = `${data.mainSource}+BN ${st.hlBars || 0}bar`;
+    srcEl.textContent = `${data.mainSource}+BN ${st.hlBars || 0} bars`;
     srcEl.className = 'pos';
   } else {
-    srcEl.textContent = `純HL ${st.hlBars || 0}bar`;
+    srcEl.textContent = `HL Only ${st.hlBars || 0} bars`;
     srcEl.className = '';
   }
   srcEl.title = `HL: ${st.hlBars || 0} | 1D: ${st.dailyBars || 0} | BN Perp: ${st.bnFutBars || 0} | Vision Spot: ${st.spotBars || 0} | OI: ${st.oiRows || 0}`;
@@ -1171,7 +1171,7 @@ function applyBootstrapData(data, mySeq) {
   lastFutAggId = 0;
   lastHlTid = 0;
   $('tape-list').innerHTML = '';
-  $('tape-count').textContent = '等待成交流...';
+  $('tape-count').textContent = 'Waiting for trades...';
   if (Array.isArray(data.recentTrades) && data.recentTrades.length > 0) {
     for (const tr of data.recentTrades) {
       if (tr.venue === 'HL' && tr.id > lastHlTid) lastHlTid = tr.id;
@@ -1221,13 +1221,13 @@ async function bootSession() {
     return;
   }
 
-  setWsStatus(false, '載入中...');
+  setWsStatus(false, 'LOADING...');
   let data = null;
   try {
     [, data] = await Promise.all([ensureWasm(), fetchBootstrapCached(curSymbol, curInterval, curMode)]);
   } catch (e) {
     if (mySeq !== sessionSeq) return;
-    setWsStatus(false, `重試 (${e.message || 'err'})`);
+    setWsStatus(false, `RETRY (${e.message || 'err'})`);
     retryTimer = setTimeout(() => {
       if (mySeq === sessionSeq) bootSession();
     }, 3000);
@@ -1437,5 +1437,5 @@ initLabChrome();
 
 bootSession().catch((e) => {
   console.error('OrderFlow WASM boot failed:', e);
-  setWsStatus(false, '啟動失敗');
+  setWsStatus(false, 'BOOT FAILED');
 });

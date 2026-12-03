@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-Hant" data-theme="light">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -11,7 +11,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="modulepreload" href="./wasm/ferrochart_wasm.js" />
   <link rel="preload" href="./wasm/ferrochart_wasm_bg.wasm" as="fetch" crossorigin="anonymous" />
-  <link rel="stylesheet" href="./style.css?v=3" />
+  <link rel="stylesheet" href="./style.css?v=4" />
 </head>
 <body>
 
@@ -23,14 +23,14 @@
     </div>
 
     <div class="of-actions">
-      <div class="status-pill" id="ws-status">● 連線中</div>
-      <div class="capsule-group" id="theme-group" role="group" aria-label="日夜間模式">
-        <button class="btn active" data-theme="light" type="button">日間</button>
-        <button class="btn" data-theme="dark" type="button">夜間</button>
+      <div class="status-pill" id="ws-status">● CONNECTING</div>
+      <div class="capsule-group" id="theme-group" role="group" aria-label="Color theme">
+        <button class="btn active" data-theme="light" type="button">Light</button>
+        <button class="btn" data-theme="dark" type="button">Dark</button>
       </div>
-      <div class="capsule-group" id="src-group" title="混合雙源：HL 即時 K 線/成交流 ＋ BN 歷史訂單流與 OI；純 HL：完全零 Binance 依賴">
-        <button class="btn active" data-mode="hybrid" type="button">混合 HL+BN</button>
-        <button class="btn" data-mode="hl" type="button">純 HL</button>
+      <div class="capsule-group" id="src-group" title="Hybrid: Hyperliquid live candles &amp; trades + Binance historical order flow &amp; OI; HL Only: zero Binance dependency">
+        <button class="btn active" data-mode="hybrid" type="button">Hybrid HL+BN</button>
+        <button class="btn" data-mode="hl" type="button">HL Only</button>
       </div>
       <a class="pill pill--light pill--sm" href="/lab/"><span class="roll">← Lab</span><i class="dot"></i></a>
       <button class="pill pill--dark pill--sm js-menu" type="button" aria-expanded="false" aria-controls="menu"><span class="roll">Menu</span><i class="dots"><b></b><b></b></i></button>
@@ -78,15 +78,15 @@
       </div>
 
       <div class="dock-right">
-        <button class="pill pill--sm toggle-on" id="btn-sr" type="button"><span class="roll">支撐/壓力帶</span><i class="dot"></i></button>
+        <button class="pill pill--sm toggle-on" id="btn-sr" type="button"><span class="roll">S/R Bands</span><i class="dot"></i></button>
         <div class="capsule-group" id="draw-group">
-          <button class="btn active" data-tool="cursor" type="button">游標</button>
-          <button class="btn" data-tool="trend_line" type="button">趨勢線</button>
-          <button class="btn" data-tool="horizontal_line" type="button">水平線</button>
-          <button class="btn" data-tool="rectangle" type="button">矩形</button>
-          <button class="btn" data-tool="fib_retracement" type="button">斐波</button>
-          <button class="btn" id="btn-undo" type="button">復原</button>
-          <button class="btn" id="btn-fit" type="button">置中</button>
+          <button class="btn active" data-tool="cursor" type="button">Cursor</button>
+          <button class="btn" data-tool="trend_line" type="button">Trend</button>
+          <button class="btn" data-tool="horizontal_line" type="button">H-Line</button>
+          <button class="btn" data-tool="rectangle" type="button">Rect</button>
+          <button class="btn" data-tool="fib_retracement" type="button">Fib</button>
+          <button class="btn" id="btn-undo" type="button">Undo</button>
+          <button class="btn" id="btn-fit" type="button">Fit</button>
         </div>
       </div>
     </div>
@@ -95,10 +95,10 @@
       <div class="chart-card">
         <div class="chart-viewport">
           <div class="pane-legend" id="pane-legend">
-            <span><strong class="leg-p0">Pane0:</strong> HL K線 + VWAP/EMA</span>
-            <span><strong class="leg-p1">Pane1:</strong> <span id="l-p1-lbl">永續Delta($M)</span></span>
-            <span><strong class="leg-p2">Pane2:</strong> <span id="l-p2-lbl">BN永續CVD</span> <span id="l-pcvd">--</span> / <strong class="leg-p2s">現貨CVD</strong> <span id="l-scvd">--</span></span>
-            <span><strong class="leg-p3">Pane3:</strong> <span id="l-p3-lbl">BN OI(k)</span></span>
+            <span><strong class="leg-p0">Pane0:</strong> HL Candles + VWAP/EMA</span>
+            <span><strong class="leg-p1">Pane1:</strong> <span id="l-p1-lbl">Perp Delta ($M)</span></span>
+            <span><strong class="leg-p2">Pane2:</strong> <span id="l-p2-lbl">BN Perp CVD</span> <span id="l-pcvd">--</span> / <strong class="leg-p2s">Spot CVD</strong> <span id="l-scvd">--</span></span>
+            <span><strong class="leg-p3">Pane3:</strong> <span id="l-p3-lbl">BN OI (k)</span></span>
           </div>
           <canvas id="chart-canvas"></canvas>
         </div>
@@ -112,7 +112,7 @@
         <div class="panel-card">
           <div class="card-hdr">
             <span class="card-title">( DOM · $M )</span>
-            <span class="card-sub" id="dom-sub">深綠/橘=現貨 · 亮綠/紅=永續</span>
+            <span class="card-sub" id="dom-sub">Dark = Spot · Bright = BN Perp</span>
           </div>
           <div class="imb-grid">
             <div class="imb-card">
@@ -132,16 +132,16 @@
             <span class="card-title">( Positioning · BN 1H )</span>
           </div>
           <div class="ratios-row">
-            <div class="ratio-box"><div class="k">大戶倉位</div><div class="rv" id="r-top-pos">--</div></div>
-            <div class="ratio-box"><div class="k">大戶帳戶</div><div class="rv" id="r-top-acc">--</div></div>
-            <div class="ratio-box"><div class="k">全市場帳戶</div><div class="rv" id="r-glob-acc">--</div></div>
+            <div class="ratio-box"><div class="k">Top Pos.</div><div class="rv" id="r-top-pos">--</div></div>
+            <div class="ratio-box"><div class="k">Top Acct.</div><div class="rv" id="r-top-acc">--</div></div>
+            <div class="ratio-box"><div class="k">Global Acct.</div><div class="rv" id="r-glob-acc">--</div></div>
           </div>
         </div>
 
         <div class="panel-card tape-card">
           <div class="card-hdr">
             <span class="card-title" id="tape-title">( Tape ≥ $50k )</span>
-            <span class="card-sub" id="tape-count">等待成交流...</span>
+            <span class="card-sub" id="tape-count">Waiting for trades...</span>
           </div>
           <div class="tape-list" id="tape-list"></div>
         </div>
@@ -156,7 +156,7 @@
       <div class="levels-head">
         <div class="label">( Empirical Levels )</div>
         <div>
-          <h2 class="levels-title" id="levels-regime-note">載入 730D 結構實量與即時波動結構中…</h2>
+          <h2 class="levels-title" id="levels-regime-note">Computing 730D structural volume profile &amp; volatility regime…</h2>
           <div class="levels-meta" id="levels-vpvr-meta">--</div>
         </div>
       </div>
@@ -200,6 +200,6 @@
     </div>
   </footer>
 
-  <script type="module" src="./app.js?v=3"></script>
+  <script type="module" src="./app.js?v=4"></script>
 </body>
 </html>

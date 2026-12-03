@@ -693,7 +693,7 @@ button:hover .roll .ch,
 
 .dom-row {
   display: grid;
-  grid-template-columns: 56px 1fr 1fr 68px;
+  grid-template-columns: 56px 1fr 1fr 84px;
   align-items: center;
   gap: 5px;
   font-family: var(--mono);

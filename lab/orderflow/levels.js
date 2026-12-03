@@ -288,7 +288,7 @@ export function detectLvnZone(bars, curPx, atr1d) {
     mid: roundPx(mid, curPx),
     distPct: roundPct(((mid - curPx) / curPx) * 100),
     bins: bestRun.length,
-    note: 'LVN 真空帶（實證波動放大，跌破易無緩衝加速）',
+    note: 'LVN vacuum zone (empirically amplifies volatility on breakdown)',
   };
 }
 
@@ -361,7 +361,7 @@ export function compute1hSignals(perp1hBars, spot1hBars, curPx, atr1d) {
         strength: Number(tSt.toFixed(2)),
         distPct: roundPct(((tPx - curPx) / curPx) * 100),
         side: tPx <= curPx ? 'support' : 'overhead',
-        note: '1H 被動買單吸籌共振點',
+        note: '1H passive bid absorption confluence',
       };
     }
   }
@@ -490,8 +490,8 @@ export function computeLevels({
   const regime = uptrend ? 'UPTREND' : 'DOWNTREND';
   const sign = ema50DistPct >= 0 ? '+' : '';
   const regimeNote = uptrend
-    ? `C ≥ EMA50 (${sign}${ema50DistPct.toFixed(1)}%)｜多頭結構：回踩 VPVR 實量區 + 整數共振優先承接`
-    : `C < EMA50 (${sign}${ema50DistPct.toFixed(1)}%)｜空頭結構：單純前低勝率負期望，須等現貨/1H吸籌共振`;
+    ? `Close >= EMA50 (${sign}${ema50DistPct.toFixed(1)}%) · Bullish regime: prioritize VPVR HVN + round-level confluence on pullbacks`
+    : `Close < EMA50 (${sign}${ema50DistPct.toFixed(1)}%) · Bearish regime: isolated prior lows carry negative expectancy; wait for spot / 1H absorption confluence`;
 
   const binW = Math.max(0.22 * atr1d, 1e-6);
   let { bins: bins365, minL: min365, maxH: max365 } = allocateVpvrBodyDecay(bars, 365, binW, {
@@ -542,31 +542,31 @@ export function computeLevels({
         break;
       }
     }
-    if (roundHit && !tags.includes('整數共振')) {
+    if (roundHit && !tags.includes('Round Level')) {
       score += 15;
-      tags.push('整數共振');
+      tags.push('Round Level');
     }
 
     if (absPeaks.some((p) => Math.abs(midPx - p) <= ofTol)) {
       score += 15;
-      tags.push('1H吸收');
+      tags.push('1H Absorption');
     }
     if (spotPeaks.some((p) => Math.abs(midPx - p) <= ofTol)) {
       score += 15;
-      tags.push('現貨重心');
+      tags.push('Spot HVN');
     }
 
     if (side === 'support' && domBidWalls.some((p) => Math.abs(midPx - p) <= ofTol)) {
       score += 15;
-      tags.push('實牆承接');
+      tags.push('Bid Wall');
     }
     if (side === 'resistance' && domAskWalls.some((p) => Math.abs(midPx - p) <= ofTol)) {
       score += 15;
-      tags.push('實牆壓制');
+      tags.push('Ask Wall');
     }
 
     if (side === 'support' && causalPivots.some((p) => Math.abs(midPx - p) <= pivotTol)) {
-      tags.push('前低防掃針');
+      tags.push('Sweep Risk');
       if (!uptrend) score -= 3;
     }
 
@@ -600,10 +600,10 @@ export function computeLevels({
     localWindowQuantile: true,
   });
 
-  const supCands = supPeaks365.slice(0, 12).map(([px, st]) => enrichCandidate(px, 48 + 30 * st, 'VPVR實量', 'support'));
+  const supCands = supPeaks365.slice(0, 12).map(([px, st]) => enrichCandidate(px, 48 + 30 * st, 'VPVR HVN', 'support'));
   for (const [px, st] of supPeaks730.slice(0, 10)) {
     if (!supCands.some((c) => Math.abs(px - c.mid) < 0.35 * atr1d)) {
-      supCands.push(enrichCandidate(px, 42 + 24 * st, 'VPVR實量', 'support'));
+      supCands.push(enrichCandidate(px, 42 + 24 * st, 'VPVR HVN', 'support'));
     }
   }
 
@@ -616,7 +616,7 @@ export function computeLevels({
       const lvl = k * minorStep;
       if (lvl >= rSupLo && lvl <= rSupHi) {
         const isMajor = Math.abs(lvl / majorStep - Math.round(lvl / majorStep)) < 1e-6;
-        supCands.push(enrichCandidate(lvl, isMajor ? 40 : 35, '整數共振', 'support'));
+        supCands.push(enrichCandidate(lvl, isMajor ? 40 : 35, 'Round Level', 'support'));
       }
     }
   }
@@ -634,10 +634,10 @@ export function computeLevels({
     localWindowQuantile: true,
   });
 
-  const resCands = resPeaks365.slice(0, 10).map(([px, st]) => enrichCandidate(px, 48 + 30 * st, 'VPVR實量', 'resistance'));
+  const resCands = resPeaks365.slice(0, 10).map(([px, st]) => enrichCandidate(px, 48 + 30 * st, 'VPVR HVN', 'resistance'));
   for (const [px, st] of resPeaks730.slice(0, 8)) {
     if (!resCands.some((c) => Math.abs(px - c.mid) < 0.35 * atr1d)) {
-      resCands.push(enrichCandidate(px, 42 + 24 * st, 'VPVR實量', 'resistance'));
+      resCands.push(enrichCandidate(px, 42 + 24 * st, 'VPVR HVN', 'resistance'));
     }
   }
 
@@ -649,7 +649,7 @@ export function computeLevels({
     const lvl = k * minorStep;
     if (lvl >= rResLo && lvl <= rResHi) {
       const isMajor = Math.abs(lvl / majorStep - Math.round(lvl / majorStep)) < 1e-6;
-      resCands.push(enrichCandidate(lvl, isMajor ? 40 : 35, '整數共振', 'resistance'));
+      resCands.push(enrichCandidate(lvl, isMajor ? 40 : 35, 'Round Level', 'resistance'));
     }
   }
 

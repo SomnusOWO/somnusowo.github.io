@@ -671,7 +671,7 @@ export async function buildBootstrapData(symbol, interval, mode = 'hybrid') {
     mainSource = 'BN';
   }
   if (!candles.length) {
-    throw new Error(`無法取得 ${symbol} ${interval} K 線資料`);
+    throw new Error(`Unable to load ${symbol} ${interval} candles`);
   }
 
   const dailyBars = interval === '1d' && hlBars.length ? hlBars : hlDailyRes && hlDailyRes.length ? hlDailyRes : candles;
