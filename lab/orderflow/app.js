@@ -1,5 +1,5 @@
 import init, { FerroChart } from './wasm/ferrochart_wasm.js';
-import { computeLevels } from './levels.js?v=8';
+import { computeLevels } from './levels.js?v=9';
 import {
   INTERVAL_MS,
   SYM_CFG,
@@ -8,7 +8,7 @@ import {
   pollBinanceFuturesLive,
   pollBinanceOiOnly,
   refreshLevelInputs,
-} from './data.js?v=8';
+} from './data.js?v=9';
 
 const reduceMotion = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -233,7 +233,7 @@ function setWsStatus(live, label, { paused = false } = {}) {
     statusSwapTimer = null;
     txt.textContent = clean;
     txt.classList.remove('is-swapping');
-  }, 110);
+  }, 180);
 }
 
 function syncLiveBadge() {
@@ -255,31 +255,50 @@ function syncLiveBadge() {
 
 const metricAnims = new Map();
 
-function startMetricCountUp(key, target, render) {
+function prepareMetricCountUp(key, target, render, { delay = 0, duration = 1450, el = null } = {}) {
   const prev = metricAnims.get(key);
   if (prev?.rafId) cancelAnimationFrame(prev.rafId);
   metricAnims.delete(key);
   if (reduceMotion || !Number.isFinite(target) || Math.abs(target) < 1e-9) {
+    el?.classList.remove('is-counting');
     render(target);
     return;
   }
-  const entry = { target, render, rafId: 0 };
+  const entry = { target, render, el, delay, duration, rafId: 0 };
   metricAnims.set(key, entry);
-  const t0 = performance.now();
-  const dur = 760;
-  const step = (now) => {
-    if (metricAnims.get(key) !== entry) return;
-    const k = Math.min(1, (now - t0) / dur);
-    const eased = 1 - Math.pow(2, -10 * k);
-    entry.render(k >= 1 ? entry.target : entry.target * eased);
-    if (k < 1) {
-      entry.rafId = requestAnimationFrame(step);
-    } else {
-      metricAnims.delete(key);
-    }
-  };
-  entry.render(0);
-  entry.rafId = requestAnimationFrame(step);
+  el?.classList.add('is-counting');
+  render(0);
+}
+
+function startPreparedMetricCountUps() {
+  if (reduceMotion || metricAnims.size === 0) return;
+  const entries = [...metricAnims.entries()];
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      const origin = performance.now();
+      for (const [key, entry] of entries) {
+        if (metricAnims.get(key) !== entry) continue;
+        const startAt = origin + entry.delay;
+        const step = (now) => {
+          if (metricAnims.get(key) !== entry) return;
+          if (now < startAt) {
+            entry.rafId = requestAnimationFrame(step);
+            return;
+          }
+          const k = Math.min(1, (now - startAt) / entry.duration);
+          const eased = 1 - Math.pow(1 - k, 3);
+          entry.render(k >= 1 ? entry.target : entry.target * eased);
+          if (k < 1) {
+            entry.rafId = requestAnimationFrame(step);
+          } else {
+            entry.el?.classList.remove('is-counting');
+            metricAnims.delete(key);
+          }
+        };
+        entry.rafId = requestAnimationFrame(step);
+      }
+    });
+  });
 }
 
 function updateMetricValue(key, value, render) {
@@ -316,7 +335,9 @@ function renderBasisSpec(diff) {
   const el = $('m-basis');
   if (!el) return;
   el.textContent = `${diff >= 0 ? '+' : ''}${diff.toFixed(dec)} (${bps >= 0 ? '+' : ''}${bps.toFixed(1)}bp)`;
-  el.className = diff >= 0 ? 'pos' : 'neg';
+  const isPos = liveFutLast - liveSpotLast >= 0;
+  el.classList.toggle('pos', isPos);
+  el.classList.toggle('neg', !isPos);
 }
 
 function renderFundSpec(pct, period = '8h') {
@@ -331,9 +352,32 @@ function renderOiSpec(oiK) {
   if (el && Number.isFinite(oiK)) el.textContent = `${Number(oiK).toFixed(1)}k`;
 }
 
-function setChartSwitching(on) {
+let chartEnterTimer = null;
+
+function setChartLoading(on, label = '') {
   const vp = document.querySelector('.chart-viewport');
-  if (vp) vp.classList.toggle('is-switching', Boolean(on));
+  const loader = $('chart-loader');
+  if (vp) vp.classList.toggle('is-loading', Boolean(on));
+  if (loader) {
+    if (on && label) loader.textContent = label;
+    loader.classList.toggle('is-visible', Boolean(on));
+  }
+}
+
+function triggerChartEnter() {
+  const vp = document.querySelector('.chart-viewport');
+  if (!vp || reduceMotion) return;
+  if (chartEnterTimer) {
+    clearTimeout(chartEnterTimer);
+    chartEnterTimer = null;
+  }
+  vp.classList.remove('is-entering');
+  void vp.offsetWidth;
+  vp.classList.add('is-entering');
+  chartEnterTimer = setTimeout(() => {
+    chartEnterTimer = null;
+    vp.classList.remove('is-entering');
+  }, 500);
 }
 
 function updateBasisHeader() {
@@ -378,9 +422,10 @@ function updateRegimeHeader(levels, animate = false) {
     const s = v >= 0 ? '+' : '';
     el.textContent = `${isUp ? 'Bull' : 'Bear'} ${s}${v.toFixed(1)}%`;
   };
-  el.className = isUp ? 'pos' : 'neg';
+  el.classList.toggle('pos', isUp);
+  el.classList.toggle('neg', !isUp);
   el.title = `${levels.regimeNote || ''} | ${levels.vpvrSource || ''} | ATR1D ${fmtPx(levels.atr1d)} | EMA50 ${fmtPx(levels.ema50)}`;
-  if (animate) startMetricCountUp('regime', dist, render);
+  if (animate) prepareMetricCountUp('regime', dist, render, { delay: 325, el });
   else updateMetricValue('regime', dist, render);
 }
 
@@ -1499,7 +1544,8 @@ function renderChartBuffers(data, restoreRange = null) {
       chart.scrollToRealtime();
     }
   }
-  requestAnimationFrame(() => setChartSwitching(false));
+  setChartLoading(false);
+  triggerChartEnter();
   scheduleChartHint();
 }
 
@@ -1549,6 +1595,10 @@ function applyBootstrapData(data, mySeq) {
   liveFutLast = data.meta.futLast;
   liveSpotLast = data.meta.spotLast;
   liveOiK = data.meta.oiK;
+  lastInitialVisibleCount = data.initialVisibleCount || 160;
+  lastLevels = data.levels || null;
+  lastLevelsComputeTs = Number(lastLevels?.computedAtMs || Date.now());
+  lastSrLineSig = '';
 
   const metricKey = `${curSymbol}:${curMode}:${mySeq}`;
   const doIntro = metricKey !== lastMetricIntroKey;
@@ -1560,13 +1610,14 @@ function applyBootstrapData(data, mySeq) {
   const oiVal = Number(data.meta.oiK || 0);
 
   if (doIntro) {
-    if (liveFutLast > 0) startMetricCountUp('fut', liveFutLast, renderFutSpec);
-    if (liveSpotLast > 0) startMetricCountUp('spot', liveSpotLast, renderSpotSpec);
+    if (liveFutLast > 0) prepareMetricCountUp('fut', liveFutLast, renderFutSpec, { delay: 0, el: $('m-fut') });
+    if (liveSpotLast > 0) prepareMetricCountUp('spot', liveSpotLast, renderSpotSpec, { delay: 65, el: $('m-spot') });
     if (liveFutLast > 0 && liveSpotLast > 0) {
-      startMetricCountUp('basis', liveFutLast - liveSpotLast, renderBasisSpec);
+      prepareMetricCountUp('basis', liveFutLast - liveSpotLast, renderBasisSpec, { delay: 130, el: $('m-basis') });
     }
-    startMetricCountUp('fund', fPct, (v) => renderFundSpec(v, fPer));
-    startMetricCountUp('oi', oiVal, renderOiSpec);
+    prepareMetricCountUp('fund', fPct, (v) => renderFundSpec(v, fPer), { delay: 195, el: $('m-fund') });
+    prepareMetricCountUp('oi', oiVal, renderOiSpec, { delay: 260, el: $('m-oi') });
+    if (lastLevels) updateRegimeHeader(lastLevels, true);
   } else {
     updateBasisHeader();
     updateMetricValue('fund', fPct, (v) => renderFundSpec(v, fPer));
@@ -1612,13 +1663,7 @@ function applyBootstrapData(data, mySeq) {
   $('r-top-acc').textContent = data.ratios?.topAcc ?? '--';
   $('r-glob-acc').textContent = data.ratios?.globAcc ?? '--';
 
-  lastInitialVisibleCount = data.initialVisibleCount || 160;
-  lastLevels = data.levels || null;
-  lastLevelsComputeTs = Number(lastLevels?.computedAtMs || Date.now());
-  lastSrLineSig = '';
-
   renderChartBuffers(lastBootstrapData);
-  if (doIntro && lastLevels) updateRegimeHeader(lastLevels, true);
 
   if (data.dom) {
     lastDomFetchTs = Date.now();
@@ -1626,6 +1671,8 @@ function applyBootstrapData(data, mySeq) {
   } else {
     refreshDOM(mySeq);
   }
+
+  if (doIntro) startPreparedMetricCountUps();
 }
 
 async function bootSession() {
@@ -1633,7 +1680,6 @@ async function bootSession() {
   sessionSeq += 1;
   const mySeq = sessionSeq;
   closeSocketsAndTimers();
-  if (lastBootstrapData) setChartSwitching(true);
 
   const threshK = ((SYM_CFG[curSymbol]?.tapeMin || 50_000) / 1000).toFixed(0);
   $('tape-title').textContent = `( Tape ≥ $${threshK}k )`;
@@ -1658,13 +1704,14 @@ async function bootSession() {
     return;
   }
 
+  setChartLoading(true, `Loading ${curSymbol} · ${curInterval}`);
   setWsStatus(false, 'LOADING...');
   let data = null;
   try {
     [, data] = await Promise.all([ensureWasm(), fetchBootstrapCached(curSymbol, curInterval, curMode)]);
   } catch (e) {
     if (mySeq !== sessionSeq) return;
-    setChartSwitching(false);
+    setChartLoading(false);
     setWsStatus(false, `RETRY (${e.message || 'err'})`);
     retryTimer = setTimeout(() => {
       if (mySeq === sessionSeq) bootSession();
@@ -1846,7 +1893,6 @@ async function rebuildChartPreservingView() {
   const mySeq = rebuildSeq;
   if (!wasmReady || !lastBootstrapData) return;
 
-  setChartSwitching(true);
   let vr = null;
   try {
     vr = chart ? chart.visibleLogicalRange() : null;
@@ -1908,14 +1954,16 @@ function initHexBackground() {
 
   const STEP = 56;
   const ROW_H = (STEP * Math.sqrt(3)) / 2;
-  const RADIUS = 175;
+  const RADIUS = 240;
   const hoverSupported = typeof matchMedia !== 'undefined' && matchMedia('(hover: hover)').matches;
 
   let w = 0;
   let h = 0;
   let dpr = 1;
-  let dotColor = 'rgba(13, 14, 19, 0.14)';
-  let lineColor = 'rgba(27, 44, 242, 0.14)';
+  let dotColor = 'rgba(13, 14, 19, 0.24)';
+  let ambientColor = 'rgba(13, 14, 19, 0.045)';
+  let lineColor = 'rgba(27, 44, 242, 0.44)';
+  let glowColor = 'rgba(27, 44, 242, 0.065)';
   let curX = 0;
   let curY = 0;
   let targetX = 0;
@@ -1927,7 +1975,9 @@ function initHexBackground() {
   const readColors = () => {
     const cs = getComputedStyle(document.documentElement);
     dotColor = cs.getPropertyValue('--hex-dot').trim() || dotColor;
+    ambientColor = cs.getPropertyValue('--hex-ambient').trim() || ambientColor;
     lineColor = cs.getPropertyValue('--hex-line').trim() || lineColor;
+    glowColor = cs.getPropertyValue('--hex-glow').trim() || glowColor;
   };
 
   const size = () => {
@@ -1946,7 +1996,7 @@ function initHexBackground() {
     const dist = Math.hypot(dx, dy);
     if (dist >= RADIUS || dist < 1e-4) return { x: bx, y: by, f: 0 };
     const f = 1 - dist / RADIUS;
-    const push = f * f * 7.5 * energy;
+    const push = f * f * 13 * energy;
     return { x: bx + (dx / dist) * push, y: by + (dy / dist) * push, f };
   };
 
@@ -1956,8 +2006,46 @@ function initHexBackground() {
     const cols = Math.ceil(w / STEP) + 2;
 
     if (!reduceMotion && hoverSupported && energy > 0.004) {
+      const grad = ctx.createRadialGradient(curX, curY, 0, curX, curY, RADIUS);
+      grad.addColorStop(0, glowColor);
+      grad.addColorStop(1, 'transparent');
+      ctx.save();
+      ctx.globalAlpha = energy;
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(curX, curY, RADIUS, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    ctx.strokeStyle = ambientColor;
+    ctx.lineWidth = 0.7;
+    ctx.beginPath();
+    for (let r = 0; r < rows; r++) {
+      const shift = (r & 1) * (STEP * 0.5);
+      const y0 = r * ROW_H;
+      const nShift = ((r + 1) & 1) * (STEP * 0.5);
+      const y1 = (r + 1) * ROW_H;
+      for (let c = 0; c < cols; c++) {
+        const x0 = c * STEP + shift;
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x0 + STEP, y0);
+        if (r + 1 < rows) {
+          const cR = c + (r & 1);
+          const xR = cR * STEP + nShift;
+          const xL = (cR - 1) * STEP + nShift;
+          ctx.moveTo(x0, y0);
+          ctx.lineTo(xR, y1);
+          ctx.moveTo(x0, y0);
+          ctx.lineTo(xL, y1);
+        }
+      }
+    }
+    ctx.stroke();
+
+    if (!reduceMotion && hoverSupported && energy > 0.004) {
       ctx.strokeStyle = lineColor;
-      ctx.lineWidth = 0.8;
+      ctx.lineWidth = 1.15;
       const r0 = Math.max(0, Math.floor((curY - RADIUS) / ROW_H) - 1);
       const r1 = Math.min(rows - 1, Math.ceil((curY + RADIUS) / ROW_H) + 1);
       const c0 = Math.max(0, Math.floor((curX - RADIUS) / STEP) - 1);
@@ -1979,7 +2067,7 @@ function initHexBackground() {
             const q = displace(nc * STEP + nShift, nr * ROW_H);
             const edgeAlpha = Math.max(p.f, q.f) * energy;
             if (edgeAlpha <= 0.02) continue;
-            ctx.globalAlpha = Math.min(1, edgeAlpha * 0.95);
+            ctx.globalAlpha = Math.min(1, edgeAlpha);
             ctx.beginPath();
             ctx.moveTo(p.x, p.y);
             ctx.lineTo(q.x, q.y);
@@ -1996,7 +2084,7 @@ function initHexBackground() {
       const by = r * ROW_H;
       for (let c = 0; c < cols; c++) {
         const p = displace(c * STEP + shift, by);
-        const rad = 1.2 + p.f * 0.85 * energy;
+        const rad = 1.5 + p.f * 1.2 * energy;
         ctx.beginPath();
         ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
         ctx.fill();

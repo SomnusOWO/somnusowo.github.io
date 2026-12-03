@@ -11,7 +11,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="modulepreload" href="./wasm/ferrochart_wasm.js" />
   <link rel="preload" href="./wasm/ferrochart_wasm_bg.wasm" as="fetch" crossorigin="anonymous" />
-  <link rel="stylesheet" href="./style.css?v=8" />
+  <link rel="stylesheet" href="./style.css?v=9" />
 </head>
 <body>
   <canvas class="bg-hex" id="bg-hex" aria-hidden="true"></canvas>
@@ -115,6 +115,7 @@
             <span class="chart-hint__dot"></span>
             <span>Drag pan · Wheel zoom · Scroll to explore</span>
           </div>
+          <div class="chart-loader" id="chart-loader" aria-hidden="true"></div>
         </div>
         <div class="chart-card__foot">
           <span id="chart-theme-tag">( FerroChart 0.4.0 · Light · WebAssembly )</span>
@@ -217,6 +218,6 @@
     </div>
   </footer>
 
-  <script type="module" src="./app.js?v=8"></script>
+  <script type="module" src="./app.js?v=9"></script>
 </body>
 </html>
