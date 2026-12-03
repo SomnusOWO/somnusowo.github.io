@@ -1,13 +1,14 @@
 import init, { FerroChart } from './wasm/ferrochart_wasm.js';
-import { computeLevels } from './levels.js?v=6';
+import { computeLevels } from './levels.js?v=7';
 import {
   INTERVAL_MS,
   SYM_CFG,
   buildBootstrapData,
   buildDomData,
   pollBinanceFuturesLive,
+  pollBinanceOiOnly,
   refreshLevelInputs,
-} from './data.js?v=6';
+} from './data.js?v=7';
 
 const CHART_PALETTES = {
   light: {
@@ -124,14 +125,29 @@ let srLines = [];
 
 let hlWs = null;
 let spotWs = null;
+let bnFutWs = null;
 let domTimer = null;
 let liveTimer = null;
 let levelsTimer = null;
 let levelInputsTimer = null;
+let hideWsTimer = null;
 let retryTimer = null;
 let sessionSeq = 0;
+let wsSeq = 0;
 let lastLevelsComputeTs = 0;
+let lastDomFetchTs = 0;
+let lastOiFetchTs = 0;
 let lastSrLineSig = '';
+let tabHibernated = false;
+
+function getStoredTapeLive() {
+  try {
+    return localStorage.getItem('of_tape_live_v1') === '1';
+  } catch {
+    return false;
+  }
+}
+let tapeLive = getStoredTapeLive();
 
 let lastBootstrapData = null;
 let lastLevels = null;
@@ -158,6 +174,7 @@ let lastHlTid = 0;
 
 let hlWsOpen = false;
 let spotWsOpen = false;
+let bnFutWsOpen = false;
 let futLiveOk = false;
 
 let liveFutLast = 0;
@@ -188,12 +205,17 @@ function setWsStatus(live, label) {
 }
 
 function syncLiveBadge() {
-  if (hlWsOpen && (futLiveOk || spotWsOpen)) {
+  if (tabHibernated) {
+    setWsStatus(false, '○ PAUSED (BG)');
+    return;
+  }
+  const bnOk = bnFutWsOpen || futLiveOk;
+  if (hlWsOpen && (bnOk || spotWsOpen)) {
     setWsStatus(true, curMode === 'hl' ? '● HL LIVE' : '● LIVE DUAL');
   } else if (hlWsOpen) {
     setWsStatus(true, curBnFutActive ? '● HL WS' : '● HL LIVE');
-  } else if (futLiveOk || spotWsOpen) {
-    setWsStatus(true, '● LIVE (REST)');
+  } else if (bnOk || spotWsOpen) {
+    setWsStatus(true, bnFutWsOpen || spotWsOpen ? '● BN WS' : '● LIVE (REST)');
   } else {
     setWsStatus(false, '○ RECONNECTING');
   }
@@ -512,6 +534,7 @@ function maybeRefreshLevelsOnTick() {
 }
 
 async function refreshLevelInputsLive(mySeq) {
+  if (typeof document !== 'undefined' && document.hidden) return;
   const sym = curSymbol;
   const mode = curMode;
   try {
@@ -526,23 +549,38 @@ async function refreshLevelInputsLive(mySeq) {
   }
 }
 
+function detachAndCloseWs(ws) {
+  if (!ws) return;
+  ws.onopen = null;
+  ws.onmessage = null;
+  ws.onclose = null;
+  ws.onerror = null;
+  try { ws.close(); } catch {}
+}
+
+function closeWebSocketsOnly() {
+  wsSeq += 1;
+  detachAndCloseWs(hlWs);
+  hlWs = null;
+  detachAndCloseWs(spotWs);
+  spotWs = null;
+  detachAndCloseWs(bnFutWs);
+  bnFutWs = null;
+  hlWsOpen = false;
+  spotWsOpen = false;
+  bnFutWsOpen = false;
+  futLiveOk = false;
+}
+
 function closeSocketsAndTimers() {
-  if (hlWs) {
-    try { hlWs.close(); } catch {}
-    hlWs = null;
-  }
-  if (spotWs) {
-    try { spotWs.close(); } catch {}
-    spotWs = null;
-  }
+  closeWebSocketsOnly();
   if (domTimer) { clearInterval(domTimer); domTimer = null; }
   if (liveTimer) { clearInterval(liveTimer); liveTimer = null; }
   if (levelsTimer) { clearInterval(levelsTimer); levelsTimer = null; }
   if (levelInputsTimer) { clearInterval(levelInputsTimer); levelInputsTimer = null; }
+  if (hideWsTimer) { clearTimeout(hideWsTimer); hideWsTimer = null; }
   if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
-  hlWsOpen = false;
-  spotWsOpen = false;
-  futLiveOk = false;
+  tabHibernated = false;
 }
 
 function renderDOM(data) {
@@ -623,9 +661,11 @@ function renderDOM(data) {
 }
 
 async function refreshDOM(mySeq) {
+  if (typeof document !== 'undefined' && document.hidden) return;
   const sym = curSymbol;
   const mode = curMode;
   try {
+    lastDomFetchTs = Date.now();
     const data = await buildDomData(sym, mode, true);
     if (!data || mySeq !== sessionSeq || curSymbol !== sym) return;
     renderDOM(data);
@@ -635,7 +675,28 @@ async function refreshDOM(mySeq) {
   }
 }
 
+function syncTapeControl() {
+  const btn = $('btn-tape-live');
+  const countEl = $('tape-count');
+  const listEl = $('tape-list');
+  if (btn) {
+    btn.classList.toggle('is-on', tapeLive);
+    btn.setAttribute('aria-pressed', String(tapeLive));
+    btn.textContent = tapeLive ? 'Live ●' : 'Live';
+  }
+  if (!tapeLive) {
+    if (countEl) countEl.textContent = 'Eco';
+    if (listEl && !tapeRows.length) {
+      listEl.innerHTML = '<div class="tape-empty">Eco mode pauses tick-by-tick trade streaming (~1.3 MB/min saved). Click Live to stream large prints.</div>';
+    }
+  } else {
+    if (countEl) countEl.textContent = largePrintCount > 0 ? `${largePrintCount} prints` : 'Streaming...';
+    if (listEl && !tapeRows.length) listEl.innerHTML = '';
+  }
+}
+
 function pushTape(venue, isSell, price, qty, tsMs = Date.now()) {
+  if (!tapeLive) return;
   const notional = price * qty;
   const minThresh = SYM_CFG[curSymbol]?.tapeMin || 50_000;
   if (notional < minThresh) return;
@@ -697,21 +758,38 @@ function upsertScalarBuffer(buf, t, v) {
   }
 }
 
+function updateOiValue(oiK) {
+  if (!Number.isFinite(oiK) || oiK <= 0) return;
+  liveOiK = oiK;
+  lastOiFetchTs = Date.now();
+  $('m-oi').textContent = `${oiK.toFixed(1)}k`;
+  if (lastFutBarTime > 0) {
+    upsertScalarBuffer(lastBootstrapData?.oi, lastFutBarTime, oiK);
+    if (oiSeries) oiSeries.update({ time: lastFutBarTime, value: oiK });
+  }
+}
+
 async function pollLiveBinance(mySeq) {
   if (curMode !== 'hybrid' || !curBnFutActive) return;
+  if (typeof document !== 'undefined' && document.hidden) return;
   const mySym = curSymbol;
   const myIv = curInterval;
   const ivMs = INTERVAL_MS[myIv] || 0;
   try {
-    const d = await pollBinanceFuturesLive(mySym, myIv, lastFutAggId);
+    if (bnFutWsOpen) {
+      const oi = await pollBinanceOiOnly(mySym);
+      if (!oi || mySeq !== sessionSeq || curSymbol !== mySym || curInterval !== myIv) return;
+      futLiveOk = true;
+      updateOiValue(oi.oiK);
+      syncLiveBadge();
+      return;
+    }
+
+    const d = await pollBinanceFuturesLive(mySym, myIv);
     if (!d || mySeq !== sessionSeq || curSymbol !== mySym || curInterval !== myIv) return;
 
     futLiveOk = true;
     syncLiveBadge();
-
-    if (d.lastAggId > lastFutAggId) {
-      lastFutAggId = d.lastAggId;
-    }
 
     const pal = CHART_PALETTES[curTheme] || CHART_PALETTES.light;
     if (Array.isArray(d.klines) && d.klines.length > 0) {
@@ -761,22 +839,10 @@ async function pollLiveBinance(mySeq) {
       }
     }
 
-    if (Number.isFinite(d.oiK) && d.oiK > 0) {
-      liveOiK = d.oiK;
-      $('m-oi').textContent = `${d.oiK.toFixed(1)}k`;
-      if (lastFutBarTime > 0) {
-        upsertScalarBuffer(lastBootstrapData?.oi, lastFutBarTime, d.oiK);
-        if (oiSeries) oiSeries.update({ time: lastFutBarTime, value: d.oiK });
-      }
-    }
+    updateOiValue(d.oiK);
     if (Number.isFinite(d.fundingPct)) {
       $('m-fund').textContent = `${d.fundingPct >= 0 ? '+' : ''}${d.fundingPct.toFixed(4)}%`;
       $('m-fund').title = 'Binance 8H Funding Rate';
-    }
-    if (Array.isArray(d.trades)) {
-      for (const tr of d.trades) {
-        pushTape('PERP', Boolean(tr.isSell), tr.price, tr.qty, tr.ts);
-      }
     }
   } catch (e) {
     futLiveOk = false;
@@ -785,33 +851,145 @@ async function pollLiveBinance(mySeq) {
   }
 }
 
+function connectBnFutStream(mySeq) {
+  if (curMode !== 'hybrid' || !curBnFutActive) return;
+  const myWsSeq = wsSeq;
+  const mySym = curSymbol;
+  const myIv = curInterval;
+  const ivMs = INTERVAL_MS[myIv] || 0;
+  const symLower = mySym.toLowerCase();
+  const streams = [`${symLower}@kline_${myIv}`, `${symLower}@markPrice`];
+  if (tapeLive) streams.push(`${symLower}@aggTrade`);
+  const fUrl = `wss://fstream.binance.com/market/stream?streams=${streams.join('/')}`;
+
+  const openBnFut = () => {
+    if (mySeq !== sessionSeq || myWsSeq !== wsSeq || tabHibernated || curMode !== 'hybrid' || !curBnFutActive) return;
+    const sock = new WebSocket(fUrl);
+    bnFutWs = sock;
+    sock.onopen = () => {
+      if (mySeq !== sessionSeq || myWsSeq !== wsSeq) {
+        detachAndCloseWs(sock);
+        return;
+      }
+      bnFutWsOpen = true;
+      futLiveOk = true;
+      syncLiveBadge();
+    };
+    sock.onmessage = (ev) => {
+      if (mySeq !== sessionSeq || myWsSeq !== wsSeq || curSymbol !== mySym || curInterval !== myIv || curMode !== 'hybrid') return;
+      let msg;
+      try {
+        msg = JSON.parse(ev.data);
+      } catch {
+        return;
+      }
+      const stream = msg?.stream || '';
+      const d = msg?.data;
+      if (!d) return;
+
+      if (stream.includes('@kline_')) {
+        const k = d.k;
+        if (!k || k.i !== myIv) return;
+        const t = Number(k.t);
+        if (!Number.isFinite(t) || (ivMs && t % ivMs !== 0)) return;
+
+        const qv = parseFloat(k.q);
+        const tqb = parseFloat(k.Q);
+        const perpDeltaM = (2 * tqb - qv) / 1e6;
+        const pal = CHART_PALETTES[curTheme] || CHART_PALETTES.light;
+
+        if (!hlWsOpen && t >= lastFutBarTime) {
+          lastFutBarTime = t;
+          const bnBar = {
+            time: t,
+            open: parseFloat(k.o),
+            high: parseFloat(k.h),
+            low: parseFloat(k.l),
+            close: parseFloat(k.c),
+            volume: parseFloat(k.v),
+          };
+          candlesSeries?.update(bnBar);
+          upsertCandleBuffer(lastBootstrapData?.candles, bnBar);
+          if (lastCandleTimes.length && t > lastCandleTimes[lastCandleTimes.length - 1]) {
+            lastCandleTimes.push(t);
+          }
+          liveFutLast = bnBar.close;
+          updateBasisHeader();
+          maybeRefreshLevelsOnTick();
+        }
+
+        if ((t <= lastFutBarTime || !hlWsOpen) && t >= lastBnBarTime) {
+          if (t > lastBnBarTime && lastBnBarTime > 0) {
+            basePerpCvd += lastFutBarDelta;
+            lastBnBarTime = t;
+          } else if (lastBnBarTime === 0) {
+            lastBnBarTime = t;
+          }
+          lastFutBarDelta = perpDeltaM;
+          const curPerpCvd = basePerpCvd + perpDeltaM;
+          deltaSeries?.update({ time: t, value: perpDeltaM, color: perpDeltaM >= 0 ? pal.deltaUp : pal.deltaDown });
+          perpCvdSeries?.update({ time: t, value: curPerpCvd });
+          upsertScalarBuffer(lastBootstrapData?.perpDelta, t, perpDeltaM);
+          upsertScalarBuffer(lastBootstrapData?.perpCvd, t, curPerpCvd);
+          $('l-pcvd').textContent = `${curPerpCvd >= 0 ? '+' : ''}${curPerpCvd.toFixed(1)}M`;
+        }
+      } else if (stream.endsWith('@markPrice')) {
+        const fr = parseFloat(d.r);
+        if (Number.isFinite(fr)) {
+          const pct = fr * 100;
+          $('m-fund').textContent = `${pct >= 0 ? '+' : ''}${pct.toFixed(4)}%`;
+          $('m-fund').title = 'Binance 8H Funding Rate (Live WS)';
+        }
+      } else if (stream.endsWith('@aggTrade')) {
+        const aid = Number(d.a || 0);
+        if (aid > 0 && aid <= lastFutAggId) return;
+        if (aid > lastFutAggId) lastFutAggId = aid;
+        pushTape('PERP', Boolean(d.m), parseFloat(d.p), parseFloat(d.q), Number(d.T || Date.now()));
+      }
+    };
+    sock.onclose = () => {
+      if (mySeq !== sessionSeq || myWsSeq !== wsSeq) return;
+      bnFutWsOpen = false;
+      syncLiveBadge();
+      if (!tabHibernated && curMode === 'hybrid' && curBnFutActive) {
+        setTimeout(() => openBnFut(), 3500);
+      }
+    };
+    sock.onerror = () => {
+      try { sock.close(); } catch {}
+    };
+  };
+
+  openBnFut();
+}
+
 function connectHlStream(mySeq) {
+  const myWsSeq = wsSeq;
   const mySym = curSymbol;
   const myIv = curInterval;
   const ivMs = INTERVAL_MS[myIv] || 0;
   const coin = SYM_CFG[mySym]?.hl || mySym.replace(/USDT$/, '');
 
   const openHl = () => {
-    if (mySeq !== sessionSeq) return;
-    hlWs = new WebSocket('wss://api.hyperliquid.xyz/ws');
-    hlWs.onopen = () => {
-      if (mySeq !== sessionSeq) {
-        try { hlWs.close(); } catch {}
+    if (mySeq !== sessionSeq || myWsSeq !== wsSeq || tabHibernated) return;
+    const sock = new WebSocket('wss://api.hyperliquid.xyz/ws');
+    hlWs = sock;
+    sock.onopen = () => {
+      if (mySeq !== sessionSeq || myWsSeq !== wsSeq) {
+        detachAndCloseWs(sock);
         return;
       }
       hlWsOpen = true;
       syncLiveBadge();
-      const subs = [
-        { type: 'candle', coin, interval: myIv },
-        { type: 'trades', coin },
-        { type: 'activeAssetCtx', coin },
-      ];
+      const subs = [{ type: 'candle', coin, interval: myIv }];
+      if (tapeLive) subs.push({ type: 'trades', coin });
+      if (!curBnFutActive) subs.push({ type: 'activeAssetCtx', coin });
       for (const subscription of subs) {
-        hlWs.send(JSON.stringify({ method: 'subscribe', subscription }));
+        sock.send(JSON.stringify({ method: 'subscribe', subscription }));
       }
     };
-    hlWs.onmessage = (ev) => {
-      if (mySeq !== sessionSeq || curSymbol !== mySym || curInterval !== myIv) return;
+    sock.onmessage = (ev) => {
+      if (mySeq !== sessionSeq || myWsSeq !== wsSeq || curSymbol !== mySym || curInterval !== myIv) return;
       let msg;
       try {
         msg = JSON.parse(ev.data);
@@ -885,28 +1063,21 @@ function connectHlStream(mySeq) {
         const ctx = d.ctx;
         const oiK = Number(ctx.openInterest || 0) / 1000;
         const fund1h = Number(ctx.funding || 0) * 100;
-        if (Number.isFinite(oiK) && oiK > 0) {
-          liveOiK = oiK;
-          $('m-oi').textContent = `${oiK.toFixed(1)}k`;
-          if (lastFutBarTime > 0) {
-            upsertScalarBuffer(lastBootstrapData?.oi, lastFutBarTime, oiK);
-            if (oiSeries) oiSeries.update({ time: lastFutBarTime, value: oiK });
-          }
-        }
+        updateOiValue(oiK);
         if (Number.isFinite(fund1h)) {
           $('m-fund').textContent = `${fund1h >= 0 ? '+' : ''}${fund1h.toFixed(4)}%/h`;
           $('m-fund').title = 'Hyperliquid 1H Funding Rate';
         }
       }
     };
-    hlWs.onclose = () => {
-      if (mySeq !== sessionSeq) return;
+    sock.onclose = () => {
+      if (mySeq !== sessionSeq || myWsSeq !== wsSeq) return;
       hlWsOpen = false;
       syncLiveBadge();
-      setTimeout(() => openHl(), 2500);
+      if (!tabHibernated) setTimeout(() => openHl(), 2500);
     };
-    hlWs.onerror = () => {
-      try { hlWs?.close(); } catch {}
+    sock.onerror = () => {
+      try { sock.close(); } catch {}
     };
   };
 
@@ -914,25 +1085,28 @@ function connectHlStream(mySeq) {
 }
 
 function connectSpotStream(mySeq) {
+  const myWsSeq = wsSeq;
   const mySym = curSymbol;
   const myIv = curInterval;
   const ivMs = INTERVAL_MS[myIv] || 0;
   const symLower = mySym.toLowerCase();
-  const sUrl = `wss://stream.binance.com:9443/stream?streams=${symLower}@kline_${myIv}/${symLower}@aggTrade`;
+  const sStreams = tapeLive ? `${symLower}@kline_${myIv}/${symLower}@aggTrade` : `${symLower}@kline_${myIv}`;
+  const sUrl = `wss://stream.binance.com:9443/stream?streams=${sStreams}`;
 
   const openSpot = () => {
-    if (mySeq !== sessionSeq) return;
-    spotWs = new WebSocket(sUrl);
-    spotWs.onopen = () => {
-      if (mySeq !== sessionSeq) {
-        try { spotWs.close(); } catch {}
+    if (mySeq !== sessionSeq || myWsSeq !== wsSeq || tabHibernated) return;
+    const sock = new WebSocket(sUrl);
+    spotWs = sock;
+    sock.onopen = () => {
+      if (mySeq !== sessionSeq || myWsSeq !== wsSeq) {
+        detachAndCloseWs(sock);
         return;
       }
       spotWsOpen = true;
       syncLiveBadge();
     };
-    spotWs.onmessage = (ev) => {
-      if (mySeq !== sessionSeq || curSymbol !== mySym || curInterval !== myIv) return;
+    sock.onmessage = (ev) => {
+      if (mySeq !== sessionSeq || myWsSeq !== wsSeq || curSymbol !== mySym || curInterval !== myIv) return;
       const msg = JSON.parse(ev.data);
       const stream = msg.stream || '';
       const d = msg.data;
@@ -966,14 +1140,14 @@ function connectSpotStream(mySeq) {
         pushTape('SPOT', Boolean(d.m), parseFloat(d.p), parseFloat(d.q), Number(d.T || Date.now()));
       }
     };
-    spotWs.onclose = () => {
-      if (mySeq !== sessionSeq) return;
+    sock.onclose = () => {
+      if (mySeq !== sessionSeq || myWsSeq !== wsSeq) return;
       spotWsOpen = false;
       syncLiveBadge();
-      setTimeout(() => openSpot(), 3500);
+      if (!tabHibernated) setTimeout(() => openSpot(), 3500);
     };
-    spotWs.onerror = () => {
-      try { spotWs?.close(); } catch {}
+    sock.onerror = () => {
+      try { sock.close(); } catch {}
     };
   };
 
@@ -1106,7 +1280,7 @@ function fetchBootstrapCached(symbol, interval, mode, forceNetwork = false) {
   if (!forceNetwork && inflightBootstrap.has(key)) {
     return inflightBootstrap.get(key);
   }
-  const p = buildBootstrapData(symbol, interval, mode)
+  const p = buildBootstrapData(symbol, interval, mode, { includeTrades: tapeLive })
     .then((data) => {
       clientCache.set(key, { data, ts: Date.now() });
       return data;
@@ -1116,25 +1290,6 @@ function fetchBootstrapCached(symbol, interval, mode, forceNetwork = false) {
     });
   inflightBootstrap.set(key, p);
   return p;
-}
-
-function schedulePrefetch(activeSym, activeIv, activeMode) {
-  setTimeout(() => {
-    const targets = [];
-    for (const sym of ['ETHUSDT', 'BTCUSDT', 'HYPEUSDT']) {
-      if (sym !== activeSym) targets.push([sym, activeIv, activeMode]);
-    }
-    for (const iv of ['15m', '1h', '4h', '1d']) {
-      if (iv !== activeIv) targets.push([activeSym, iv, activeMode]);
-    }
-    for (const [sym, iv, md] of targets) {
-      const k = `${sym}:${iv}:${md}`;
-      const hit = clientCache.get(k);
-      if (!hit || Date.now() - hit.ts > 30_000) {
-        fetchBootstrapCached(sym, iv, md).catch(() => {});
-      }
-    }
-  }, 300);
 }
 
 function renderChartBuffers(data, restoreRange = null) {
@@ -1266,8 +1421,8 @@ function applyBootstrapData(data, mySeq) {
   lastFutAggId = 0;
   lastHlTid = 0;
   $('tape-list').innerHTML = '';
-  $('tape-count').textContent = 'Waiting for trades...';
-  if (Array.isArray(data.recentTrades) && data.recentTrades.length > 0) {
+  syncTapeControl();
+  if (tapeLive && Array.isArray(data.recentTrades) && data.recentTrades.length > 0) {
     for (const tr of data.recentTrades) {
       if (tr.venue === 'HL' && tr.id > lastHlTid) lastHlTid = tr.id;
       if (tr.venue === 'PERP' && tr.id > lastFutAggId) lastFutAggId = tr.id;
@@ -1286,8 +1441,12 @@ function applyBootstrapData(data, mySeq) {
 
   renderChartBuffers(lastBootstrapData);
 
-  if (data.dom) renderDOM(data.dom);
-  else refreshDOM(mySeq);
+  if (data.dom) {
+    lastDomFetchTs = Date.now();
+    renderDOM(data.dom);
+  } else {
+    refreshDOM(mySeq);
+  }
 }
 
 async function bootSession() {
@@ -1298,6 +1457,7 @@ async function bootSession() {
 
   const threshK = ((SYM_CFG[curSymbol]?.tapeMin || 50_000) / 1000).toFixed(0);
   $('tape-title').textContent = `( Tape ≥ $${threshK}k )`;
+  syncTapeControl();
 
   const key = `${curSymbol}:${curInterval}:${curMode}`;
   const hit = clientCache.get(key);
@@ -1308,7 +1468,7 @@ async function bootSession() {
     applyBootstrapData(hit.data, mySeq);
     window.__lastSwitchMs = Number((performance.now() - tClick).toFixed(2));
     startLiveStreams(mySeq);
-    if (Date.now() - hit.ts > 10_000) {
+    if (Date.now() - hit.ts > 45_000) {
       fetchBootstrapCached(curSymbol, curInterval, curMode, true)
         .then((fresh) => {
           if (mySeq === sessionSeq) applyBootstrapData(fresh, mySeq);
@@ -1340,17 +1500,26 @@ async function bootSession() {
   startLiveStreams(mySeq);
 }
 
-function startLiveStreams(mySeq) {
+function reconnectLiveSockets(mySeq) {
+  if (mySeq !== sessionSeq || tabHibernated) return;
+  closeWebSocketsOnly();
   connectHlStream(mySeq);
   connectSpotStream(mySeq);
   if (curMode === 'hybrid' && curBnFutActive) {
-    pollLiveBinance(mySeq);
-    liveTimer = setInterval(() => pollLiveBinance(mySeq), 5000);
+    connectBnFutStream(mySeq);
   }
-  domTimer = setInterval(() => refreshDOM(mySeq), 15_000);
-  levelsTimer = setInterval(() => refreshLevelsLocal(), 30_000);
-  levelInputsTimer = setInterval(() => refreshLevelInputsLive(mySeq), 300_000);
-  schedulePrefetch(curSymbol, curInterval, curMode);
+}
+
+function startLiveStreams(mySeq) {
+  reconnectLiveSockets(mySeq);
+  if (curMode === 'hybrid' && curBnFutActive) {
+    liveTimer = setInterval(() => pollLiveBinance(mySeq), 30_000);
+  }
+  domTimer = setInterval(() => refreshDOM(mySeq), 30_000);
+  levelsTimer = setInterval(() => {
+    if (typeof document === 'undefined' || !document.hidden) refreshLevelsLocal();
+  }, 30_000);
+  levelInputsTimer = setInterval(() => refreshLevelInputsLive(mySeq), 900_000);
 }
 
 // Preload WASM + initial ETHUSDT 5m data in parallel immediately
@@ -1358,14 +1527,6 @@ ensureWasm();
 fetchBootstrapCached(curSymbol, curInterval, curMode).catch(() => {});
 
 document.querySelectorAll('#sym-group .btn').forEach((btn) => {
-  btn.addEventListener('pointerenter', () => {
-    const sym = btn.dataset.sym;
-    const k = `${sym}:${curInterval}:${curMode}`;
-    const hit = clientCache.get(k);
-    if (!hit || Date.now() - hit.ts > 20_000) {
-      fetchBootstrapCached(sym, curInterval, curMode).catch(() => {});
-    }
-  });
   btn.addEventListener('click', () => {
     document.querySelectorAll('#sym-group .btn').forEach((b) => b.classList.remove('active'));
     btn.classList.add('active');
@@ -1375,20 +1536,59 @@ document.querySelectorAll('#sym-group .btn').forEach((btn) => {
 });
 
 document.querySelectorAll('#tf-group .btn').forEach((btn) => {
-  btn.addEventListener('pointerenter', () => {
-    const tf = btn.dataset.tf;
-    const k = `${curSymbol}:${tf}:${curMode}`;
-    const hit = clientCache.get(k);
-    if (!hit || Date.now() - hit.ts > 20_000) {
-      fetchBootstrapCached(curSymbol, tf, curMode).catch(() => {});
-    }
-  });
   btn.addEventListener('click', () => {
     document.querySelectorAll('#tf-group .btn').forEach((b) => b.classList.remove('active'));
     btn.classList.add('active');
     curInterval = btn.dataset.tf;
     bootSession();
   });
+});
+
+$('btn-tape-live')?.addEventListener('click', () => {
+  tapeLive = !tapeLive;
+  try {
+    localStorage.setItem('of_tape_live_v1', tapeLive ? '1' : '0');
+  } catch {}
+  tapeRows = [];
+  largePrintCount = 0;
+  syncTapeControl();
+  if (!tabHibernated && lastBootstrapData) {
+    reconnectLiveSockets(sessionSeq);
+  }
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    if (!hideWsTimer) {
+      hideWsTimer = setTimeout(() => {
+        hideWsTimer = null;
+        if (document.hidden) {
+          tabHibernated = true;
+          closeWebSocketsOnly();
+          syncLiveBadge();
+        }
+      }, 60_000);
+    }
+    return;
+  }
+
+  if (hideWsTimer) {
+    clearTimeout(hideWsTimer);
+    hideWsTimer = null;
+  }
+  const mySeq = sessionSeq;
+  if (tabHibernated) {
+    tabHibernated = false;
+    syncLiveBadge();
+    reconnectLiveSockets(mySeq);
+    if (curMode === 'hybrid' && curBnFutActive) pollLiveBinance(mySeq);
+    refreshDOM(mySeq);
+  } else {
+    if (Date.now() - lastDomFetchTs >= 30_000) refreshDOM(mySeq);
+    if (curMode === 'hybrid' && curBnFutActive && Date.now() - lastOiFetchTs >= 30_000) {
+      pollLiveBinance(mySeq);
+    }
+  }
 });
 
 document.querySelectorAll('#src-group .btn').forEach((btn) => {
@@ -1506,6 +1706,7 @@ document.querySelectorAll('#pane-group .btn[data-pane]').forEach((btn) => {
 function initLabChrome() {
   syncThemeButtons();
   syncPaneControls();
+  syncTapeControl();
   document.querySelectorAll('.roll').forEach((el) => {
     const text = el.textContent.trim();
     const host = el.closest('a, button');

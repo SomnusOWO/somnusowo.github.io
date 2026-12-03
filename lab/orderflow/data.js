@@ -1,7 +1,7 @@
 // Hybrid Dual-Source (Hyperliquid + Binance Futures/Vision) data engine & DOM persistence.
 // Pure ES module safe for both browser execution and Node.js testing.
 
-import { computeLevels, roundPx } from './levels.js?v=6';
+import { computeLevels, roundPx } from './levels.js?v=7';
 
 export const INTERVAL_MS = {
   '1m': 60_000,
@@ -47,6 +47,31 @@ function getStorage() {
     return typeof localStorage !== 'undefined' ? localStorage : null;
   } catch {
     return null;
+  }
+}
+
+function readCompactCache(key, ttlMs) {
+  const st = getStorage();
+  if (!st) return null;
+  try {
+    const raw = st.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !Array.isArray(parsed.rows) || !parsed.rows.length) return null;
+    if (Date.now() - Number(parsed.ts || 0) > ttlMs) return null;
+    return parsed.rows;
+  } catch {
+    return null;
+  }
+}
+
+function writeCompactCache(key, rows) {
+  const st = getStorage();
+  if (!st || !Array.isArray(rows) || !rows.length) return;
+  try {
+    st.setItem(key, JSON.stringify({ ts: Date.now(), rows }));
+  } catch {
+    // ignore storage quota errors
   }
 }
 
@@ -253,10 +278,25 @@ export async function postHlInfo(payload, timeoutMs = 8000) {
 }
 
 export async function fetchHlCandles(coin, interval, count, force = false) {
-  if (!force && interval === '1d' && count >= 700) {
+  const isDailyFull = interval === '1d' && count >= 700;
+  if (!force && isDailyFull) {
     const hit = _hlDailyCache.get(coin);
-    if (hit && Date.now() - hit.ts < 300_000) {
+    if (hit && Date.now() - hit.ts < 900_000) {
       return hit.bars;
+    }
+    const stored = readCompactCache(`of_hl1d_v1:${coin}`, 1_800_000);
+    if (stored) {
+      const bars = stored.map(([time, open, high, low, close, volume]) => ({
+        time,
+        open,
+        high,
+        low,
+        close,
+        volume,
+        quoteVolume: volume * close,
+      }));
+      _hlDailyCache.set(coin, { ts: Date.now(), bars });
+      return bars;
     }
   }
   const stepMs = INTERVAL_MS[interval] || 300_000;
@@ -267,8 +307,12 @@ export async function fetchHlCandles(coin, interval, count, force = false) {
     req: { coin, interval, startTime, endTime },
   });
   const bars = parseHlCandles(raw);
-  if (interval === '1d' && count >= 700 && bars.length >= 30) {
+  if (isDailyFull && bars.length >= 30) {
     _hlDailyCache.set(coin, { ts: Date.now(), bars });
+    writeCompactCache(
+      `of_hl1d_v1:${coin}`,
+      bars.map((b) => [b.time, b.open, b.high, b.low, b.close, b.volume]),
+    );
   }
   return bars;
 }
@@ -360,11 +404,13 @@ export async function fetchBnSpotJson(path, timeoutMs = 6000) {
   return null;
 }
 
+const DEEP_DOM_TTL_MS = 600_000;
+
 async function getDeepBooks(symbol, useBnFut) {
   const key = `${symbol}:${useBnFut ? 'bn' : 'hl'}`;
   const now = Date.now();
   const cached = _deepDomCache.get(key);
-  if (cached && now - cached.checkedAt < 300_000) {
+  if (cached && now - cached.checkedAt < DEEP_DOM_TTL_MS) {
     return cached;
   }
 
@@ -455,18 +501,36 @@ export async function buildDomData(symbol, mode = 'hybrid', forceFresh = false) 
   const key = `${symbol}:${mode}`;
   const now = Date.now();
   const cached = _domCache.get(key);
-  if (!forceFresh && cached && now - cached.ts < 12_000) {
+  if (!forceFresh && cached && now - cached.ts < 25_000) {
     return cached.data;
   }
 
   const coin = SYM_CFG[symbol]?.hl || symbol.replace(/USDT$/, '');
   const wantBnFut = mode === 'hybrid' && !bnFutBlocked;
+  const deepKey = `${symbol}:${wantBnFut ? 'bn' : 'hl'}`;
+  const deepCached = _deepDomCache.get(deepKey);
+  const needDeep = !deepCached || now - deepCached.checkedAt >= DEEP_DOM_TTL_MS;
 
-  const [futNearRaw, spotNearRaw, deep] = await Promise.all([
-    wantBnFut ? fetchBnFutJson(`/fapi/v1/depth?symbol=${symbol}&limit=500`) : fetchHlL2Book(coin, null),
-    fetchBnSpotJson(`/api/v3/depth?symbol=${symbol}&limit=500`),
-    getDeepBooks(symbol, wantBnFut),
-  ]);
+  let futNearRaw;
+  let spotNearRaw;
+  let deep;
+
+  if (needDeep) {
+    if (wantBnFut) {
+      deep = await getDeepBooks(symbol, true);
+      futNearRaw = deep.futOb;
+      spotNearRaw = deep.spotOb;
+    } else {
+      [futNearRaw, deep] = await Promise.all([fetchHlL2Book(coin, null), getDeepBooks(symbol, false)]);
+      spotNearRaw = deep.spotOb;
+    }
+  } else {
+    deep = deepCached;
+    [futNearRaw, spotNearRaw] = await Promise.all([
+      wantBnFut ? fetchBnFutJson(`/fapi/v1/depth?symbol=${symbol}&limit=500`) : fetchHlL2Book(coin, null),
+      fetchBnSpotJson(`/api/v3/depth?symbol=${symbol}&limit=500`),
+    ]);
+  }
 
   let perpSource = wantBnFut ? 'BN' : 'HL';
   let futNear = futNearRaw;
@@ -486,7 +550,7 @@ export async function buildDomData(symbol, mode = 'hybrid', forceFresh = false) 
 
   const futOb = mergeDualTierBook(futNear, deepForPerp.futOb);
   const spotOb = mergeDualTierBook(spotNearRaw, deep.spotOb);
-  const spotDegraded = !spotNearRaw && !(spotOb.bids.length || spotOb.asks.length);
+  const spotDegraded = !(spotNearRaw?.bids?.length || spotOb.bids.length || spotOb.asks.length);
 
   if (!futOb.bids.length || !futOb.asks.length) {
     return cached?.data || null;
@@ -597,26 +661,58 @@ export async function buildDomData(symbol, mode = 'hybrid', forceFresh = false) 
   return result;
 }
 
+function seedBn1hCache(kind, symbol, bars) {
+  if (!bars || !bars.length) return;
+  const key = `${kind}:${symbol}`;
+  const tail = bars.slice(-400);
+  _bn1hCache.set(key, { ts: Date.now(), bars: tail });
+  if (tail.length >= 24) {
+    writeCompactCache(
+      `of_1h_v1:${kind}:${symbol}`,
+      tail.map((b) => [b.time, b.open, b.high, b.low, b.close, b.volume, b.quoteVolume, b.takerBuyQuote]),
+    );
+  }
+}
+
 async function fetchCachedBn1h(kind, symbol, force = false) {
   const key = `${kind}:${symbol}`;
-  const hit = _bn1hCache.get(key);
-  if (!force && hit && Date.now() - hit.ts < 60_000) return hit.bars;
+  if (!force) {
+    const hit = _bn1hCache.get(key);
+    if (hit && Date.now() - hit.ts < 600_000) return hit.bars;
+    const stored = readCompactCache(`of_1h_v1:${kind}:${symbol}`, 600_000);
+    if (stored) {
+      const bars = stored.map(([time, open, high, low, close, volume, quoteVolume, takerBuyQuote]) => ({
+        time,
+        open,
+        high,
+        low,
+        close,
+        volume,
+        quoteVolume,
+        takerBuyQuote,
+        deltaM: roundSig((2 * takerBuyQuote - quoteVolume) / 1e6, 4),
+      }));
+      _bn1hCache.set(key, { ts: Date.now(), bars });
+      return bars;
+    }
+  }
   const raw =
     kind === 'perp'
       ? await fetchBnFutJson(`/fapi/v1/klines?symbol=${symbol}&interval=1h&limit=400`)
       : await fetchBnSpotJson(`/api/v3/klines?symbol=${symbol}&interval=1h&limit=400`);
   const bars = parseBnKlines(raw);
-  if (bars.length) _bn1hCache.set(key, { ts: Date.now(), bars });
+  seedBn1hCache(kind, symbol, bars);
   return bars;
 }
 
-export async function buildBootstrapData(symbol, interval, mode = 'hybrid') {
+export async function buildBootstrapData(symbol, interval, mode = 'hybrid', { includeTrades = false } = {}) {
   const cfg = SYM_CFG[symbol] || { hl: symbol.replace(/USDT$/, ''), bn: symbol, tapeMin: 50_000 };
   const barCount = interval === '1d' ? 730 : interval === '4h' ? 360 : 480;
   const spotCap = Math.min(480, barCount);
   const wantBn = mode === 'hybrid' && !bnFutBlocked;
   const oiPeriod = interval === '1m' ? '5m' : interval;
   const oiLim = interval === '1d' ? 30 : Math.min(480, barCount);
+  const is1h = interval === '1h';
 
   const [
     hlMainRes,
@@ -638,15 +734,15 @@ export async function buildBootstrapData(symbol, interval, mode = 'hybrid') {
     fetchHlCandles(cfg.hl, interval, barCount),
     interval === '1d' ? Promise.resolve(null) : fetchHlCandles(cfg.hl, '1d', 730),
     fetchHlAssetCtx(cfg.hl),
-    fetchHlRecentTrades(cfg.hl),
+    includeTrades ? fetchHlRecentTrades(cfg.hl) : Promise.resolve([]),
     fetchBnSpotJson(`/api/v3/klines?symbol=${cfg.bn}&interval=${interval}&limit=${spotCap}`),
-    fetchCachedBn1h('spot', cfg.bn),
+    is1h ? Promise.resolve(null) : fetchCachedBn1h('spot', cfg.bn),
     wantBn ? fetchBnFutJson(`/fapi/v1/klines?symbol=${cfg.bn}&interval=${interval}&limit=${spotCap}`) : Promise.resolve(null),
-    wantBn ? fetchCachedBn1h('perp', cfg.bn) : Promise.resolve([]),
+    wantBn && !is1h ? fetchCachedBn1h('perp', cfg.bn) : Promise.resolve([]),
     wantBn ? fetchBnFutJson(`/futures/data/openInterestHist?symbol=${cfg.bn}&period=${oiPeriod}&limit=${oiLim}`) : Promise.resolve(null),
     wantBn ? fetchBnFutJson(`/fapi/v1/openInterest?symbol=${cfg.bn}`) : Promise.resolve(null),
     wantBn ? fetchBnFutJson(`/fapi/v1/premiumIndex?symbol=${cfg.bn}`) : Promise.resolve(null),
-    wantBn ? fetchBnFutJson(`/fapi/v1/aggTrades?symbol=${cfg.bn}&limit=80`) : Promise.resolve(null),
+    wantBn && includeTrades ? fetchBnFutJson(`/fapi/v1/aggTrades?symbol=${cfg.bn}&limit=80`) : Promise.resolve(null),
     wantBn ? fetchBnFutJson(`/futures/data/topLongShortPositionRatio?symbol=${cfg.bn}&period=1h&limit=2`) : Promise.resolve(null),
     wantBn ? fetchBnFutJson(`/futures/data/topLongShortAccountRatio?symbol=${cfg.bn}&period=1h&limit=2`) : Promise.resolve(null),
     wantBn ? fetchBnFutJson(`/futures/data/globalLongShortAccountRatio?symbol=${cfg.bn}&period=1h&limit=2`) : Promise.resolve(null),
@@ -676,6 +772,17 @@ export async function buildBootstrapData(symbol, interval, mode = 'hybrid') {
 
   const dailyBars = interval === '1d' && hlBars.length ? hlBars : hlDailyRes && hlDailyRes.length ? hlDailyRes : candles;
   const bnFutActive = wantBn && bnFutBars.length > 0 && !bnFutBlocked;
+
+  let effectiveSpot1h = spot1hRes || [];
+  let effectiveBn1h = bnFut1hRes || [];
+  if (is1h) {
+    effectiveSpot1h = spotBars.slice(-400);
+    seedBn1hCache('spot', cfg.bn, effectiveSpot1h);
+    if (bnFutActive) {
+      effectiveBn1h = bnFutBars.slice(-400);
+      seedBn1hCache('perp', cfg.bn, effectiveBn1h);
+    }
+  }
 
   const bnFutMap = new Map(bnFutBars.map((b) => [b.time, b]));
   const spotMap = new Map(spotBars.map((b) => [b.time, b]));
@@ -771,8 +878,8 @@ export async function buildBootstrapData(symbol, interval, mode = 'hybrid') {
     curPx: curHlPx,
     dailyBars,
     vpvrSource: `${mainSource}:${cfg.hl} 1D (${dailyBars.length}D)`,
-    perp1hBars: bnFutActive ? bnFut1hRes : [],
-    spot1hBars: spot1hRes || [],
+    perp1hBars: bnFutActive ? effectiveBn1h : [],
+    spot1hBars: effectiveSpot1h,
     domData,
   });
 
@@ -856,18 +963,25 @@ export async function buildBootstrapData(symbol, interval, mode = 'hybrid') {
     levels,
     dom: domData,
     _cachedDailyBars: dailyBars,
-    _cachedBn1h: bnFut1hRes || [],
-    _cachedSpot1h: spot1hRes || [],
+    _cachedBn1h: effectiveBn1h,
+    _cachedSpot1h: effectiveSpot1h,
   };
 }
 
-export async function pollBinanceFuturesLive(symbol, interval, sinceAggId = 0) {
+export async function pollBinanceOiOnly(symbol) {
   if (bnFutBlocked) return null;
-  const [klRes, oiRes, premRes, aggRes] = await Promise.all([
-    fetchBnFutJson(`/fapi/v1/klines?symbol=${symbol}&interval=${interval}&limit=3`),
+  const oiRes = await fetchBnFutJson(`/fapi/v1/openInterest?symbol=${symbol}`);
+  if (bnFutBlocked || !oiRes?.openInterest) return null;
+  const oiK = roundSig(Number(oiRes.openInterest) / 1000, 3);
+  return Number.isFinite(oiK) && oiK > 0 ? { oiK } : null;
+}
+
+export async function pollBinanceFuturesLive(symbol, interval) {
+  if (bnFutBlocked) return null;
+  const [klRes, oiRes, premRes] = await Promise.all([
+    fetchBnFutJson(`/fapi/v1/klines?symbol=${symbol}&interval=${interval}&limit=2`),
     fetchBnFutJson(`/fapi/v1/openInterest?symbol=${symbol}`),
     fetchBnFutJson(`/fapi/v1/premiumIndex?symbol=${symbol}`),
-    fetchBnFutJson(`/fapi/v1/aggTrades?symbol=${symbol}&limit=60`),
   ]);
   if (bnFutBlocked || (!klRes && !oiRes && !premRes)) return null;
 
@@ -877,26 +991,7 @@ export async function pollBinanceFuturesLive(symbol, interval, sinceAggId = 0) {
     ? roundSig(Number(premRes.lastFundingRate) * 100, 4)
     : null;
 
-  let maxAggId = sinceAggId;
-  const trades = [];
-  if (Array.isArray(aggRes)) {
-    for (const tr of aggRes) {
-      const aid = Number(tr.a);
-      if (aid > maxAggId) maxAggId = aid;
-      if (aid > sinceAggId) {
-        trades.push({
-          id: aid,
-          venue: 'PERP',
-          isSell: Boolean(tr.m),
-          price: Number(tr.p),
-          qty: Number(tr.q),
-          ts: Number(tr.T),
-        });
-      }
-    }
-  }
-
-  return { klines, oiK, fundingPct, lastAggId: maxAggId, trades };
+  return { klines, oiK, fundingPct };
 }
 
 export async function refreshLevelInputs(symbol, mode = 'hybrid') {

@@ -830,6 +830,46 @@ button:hover .roll .ch,
   min-height: 118px;
 }
 
+.tape-ctrls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tape-toggle {
+  appearance: none;
+  border: 0;
+  background: var(--pill);
+  color: var(--ink-2);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 2px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.16s, color 0.16s;
+}
+
+.tape-toggle:hover {
+  color: var(--ink);
+  background: var(--btn-hover-bg);
+}
+
+.tape-toggle.is-on {
+  background: var(--active-btn-bg);
+  color: var(--active-btn-ink);
+}
+
+.tape-empty {
+  font-family: var(--sans);
+  font-size: 11px;
+  color: var(--ink-2);
+  padding: 10px 6px;
+  line-height: 1.45;
+  text-align: center;
+}
+
 .tape-list {
   flex: 1 1 auto;
   min-height: 0;
