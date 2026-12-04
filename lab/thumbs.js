@@ -519,9 +519,9 @@ function drawOrderflow(ctx, w, h, t) {
 
 /* ---------------- Data ---------------- */
 export const projects = [
-  { title: 'OrderFlow WASM Terminal', tags: 'Rust WASM • Hyperliquid • Binance • Order Flow', meta: 'Real-time multi-pane candlestick, CVD/OI, dual-tier DOM persistence and empirical VPVR/LVN support bands running in-browser.', href: '/lab/orderflow/', draw: drawOrderflow },
+  { title: 'OrderFlow WASM Terminal', tags: 'Rust WASM • Hyperliquid • Binance • Order Flow', meta: 'Real-time order flow terminal in the browser. CVD, OI, dual DOM and VPVR bands.', href: '/lab/orderflow/', draw: drawOrderflow },
   { title: 'Alpha Factory', tags: 'Python • NumPy • DSL / AST • Statistics', meta: 'Automated factor mining: a safe Fast-Expression DSL, GP evolution and a locked out-of-sample statistical audit.', href: '/cv/', draw: drawAlpha },
-  { title: 'Flappy Bill', tags: 'Kotlin • Jetpack Compose • Android', meta: 'Procedural Android arcade game with a Canvas-drawn skyline and real-time synthesized PCM audio. Zero image or audio assets.', href: 'https://github.com/SomnusOWO/kotlinfinal', draw: drawFlappy },
+  { title: 'Flappy Bill', tags: 'Kotlin • Jetpack Compose • Android', meta: 'Procedural Android game. Canvas skyline + synthesized PCM audio. Zero image or audio assets.', href: 'https://github.com/SomnusOWO/kotlinfinal', draw: drawFlappy },
   { title: 'Copy-Trading Monorepo', tags: 'Python • WebSockets • SQLite • Ops', meta: 'Hyperliquid signal monitoring, Binance Futures execution and a 16-task verification suite that runs in about 2 seconds.', href: '/portfolio/copy-trading/', draw: drawCopy },
   { title: 'Ray Tracer, 10× Faster', tags: 'C++17 • OpenMP • BVH • Profiling', meta: 'Row-level OpenMP scheduling, thread-local RNG and an out-of-bounds fix that restored a 19.41× BVH speedup.', href: '/cv/', draw: drawRay },
   { title: 'Risk-Gated Paper Trading', tags: 'Python • Property Testing • mypy', meta: 'A 13-gate entry state machine, gap-honest fills, bootstrap confidence intervals and 90+ tests.', href: '/cv/', draw: drawBacktest },

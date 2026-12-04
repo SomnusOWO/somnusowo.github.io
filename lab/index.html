@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="lab.css" />
+  <link rel="stylesheet" href="lab.css?v=2" />
   <script type="importmap">
   {
     "imports": {
@@ -38,7 +38,7 @@
   <header class="header">
     <span aria-hidden="true"></span>
     <p class="header__intro reveal-words">
-      Materials science student building fast, verifiable software: from ray tracers to trading systems
+      MSE student building verifiable systems — from ray tracers to trading pipelines
     </p>
     <div class="header__actions">
       <button class="pill pill--round js-motion" aria-label="Toggle motion" title="Toggle motion"><span class="motion-bar"></span></button>
@@ -66,7 +66,7 @@
         <div class="hero__fallback">SOMNUS</div>
         <div class="hero__tag">
           <span>( 6-fold coordination )</span>
-          <span>Move / drag to disturb the cluster</span>
+          <span>Drag to disturb the lattice</span>
         </div>
       </div>
       <div class="crosses">
@@ -79,7 +79,8 @@
       <div class="about__label label">( About )</div>
       <div class="about__body">
         <h2 class="about__lead reveal-words">
-          Materials, machines and markets. I study Materials Science &amp; Engineering at NYCU and spend the rest of my time building things that have to be right: parallel renderers, statistically audited research pipelines and games made without a single image file.
+          <span class="about__p">Materials, machines, and markets.</span>
+          <span class="about__p">I study Materials Science &amp; Engineering at NYCU. Outside of class I build systems that have to be correct: parallel renderers, statistically audited research pipelines, and games that contain zero image files.</span>
         </h2>
         <a class="pill pill--dark pill--lg" href="/cv/"><span class="roll">Read my CV</span><i class="dot"></i></a>
       </div>
@@ -115,8 +116,8 @@
       <ul class="numbers__list">
         <li><b class="js-num" data-to="10" data-suffix="×">0</b><span>faster 12-thread render after OpenMP &amp; RNG fixes</span></li>
         <li><b class="js-num" data-to="19.41" data-dec="2" data-suffix="×">0</b><span>BVH speedup restored by an out-of-bounds fix</span></li>
-        <li><b class="js-num" data-to="1054">0</b><span>backtest trades matched exactly in causality reruns</span></li>
-        <li><b class="js-num" data-to="16">0</b><span>parallel verification checks in about 2 seconds</span></li>
+        <li><b class="js-num" data-to="1054">0</b><span>backtest trades matched exactly across causality reruns</span></li>
+        <li><b class="js-num" data-to="16">0</b><span>parallel verification checks in ~2 seconds</span></li>
       </ul>
     </section>
 
@@ -124,7 +125,7 @@
     <section class="work wrap" id="work">
       <div class="work__head">
         <h2 class="work__title reveal-words">Featured Work</h2>
-        <p class="work__sub label">A selection of systems, tools and<br />experiments built between 2025 and 2026.</p>
+        <p class="work__sub label">Systems, tools and experiments.<br />2025–2026.</p>
       </div>
       <div class="work__grid js-work"></div>
     </section>
@@ -138,12 +139,29 @@
 
     <section class="tools wrap">
       <div class="label">( Toolbox )</div>
-      <ul class="tools__list">
-        <li>Python</li><li>Kotlin</li><li>C++ / OpenMP</li><li>NumPy / pandas</li><li>Jetpack Compose</li><li>SQLite</li><li>Git / GitHub</li><li>pytest · ruff · mypy</li><li>LaTeX / MathJax</li>
-      </ul>
+      <div class="tools__groups">
+        <div class="tools__group">
+          <h3 class="tools__group-label label">Languages</h3>
+          <ul class="tools__list">
+            <li>Python</li><li>C++ / OpenMP</li><li>Kotlin</li>
+          </ul>
+        </div>
+        <div class="tools__group">
+          <h3 class="tools__group-label label">Data &amp; Correctness</h3>
+          <ul class="tools__list">
+            <li>NumPy</li><li>pandas</li><li>pytest</li><li>ruff</li><li>mypy</li><li>SQLite</li>
+          </ul>
+        </div>
+        <div class="tools__group">
+          <h3 class="tools__group-label label">Other</h3>
+          <ul class="tools__list">
+            <li>Jetpack Compose</li><li>Git</li><li>LaTeX / MathJax</li>
+          </ul>
+        </div>
+      </div>
       <blockquote class="tools__quote">
         <span class="eq">ΔG = ΔH − TΔS</span>
-        <span>Everything in materials science eventually comes back to this line.</span>
+        <span>Everything in materials science eventually comes back to this line.<br />Most of the systems I build do too.</span>
       </blockquote>
     </section>
   </main>
@@ -188,6 +206,6 @@
     </div>
   </footer>
 
-  <script type="module" src="lab.js?v=6"></script>
+  <script type="module" src="lab.js?v=7"></script>
 </body>
 </html>

@@ -1,5 +1,5 @@
 import Lenis from 'lenis';
-import { projects } from './thumbs.js?v=3';
+import { projects } from './thumbs.js?v=4';
 
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const $ = (s, r = document) => r.querySelector(s);
@@ -36,9 +36,31 @@ $$('.roll').forEach((el) => {
   }).join('');
 });
 $$('.reveal-words').forEach((el) => {
-  const words = el.textContent.trim().split(/\s+/);
-  el.setAttribute('aria-label', words.join(' '));
-  el.innerHTML = words.map((w, i) => `<span class="w" aria-hidden="true"><span style="--i:${i}">${esc(w)}</span></span>`).join(' ');
+  const fullText = el.textContent.trim().replace(/\s+/g, ' ');
+  el.setAttribute('aria-label', fullText);
+  let idx = 0;
+  const splitNode = (node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const words = node.textContent.trim().split(/\s+/).filter(Boolean);
+      if (!words.length) return;
+      const frag = document.createDocumentFragment();
+      words.forEach((w, j) => {
+        if (j > 0) frag.appendChild(document.createTextNode(' '));
+        const outer = document.createElement('span');
+        outer.className = 'w';
+        outer.setAttribute('aria-hidden', 'true');
+        const inner = document.createElement('span');
+        inner.style.setProperty('--i', String(idx++));
+        inner.textContent = w;
+        outer.appendChild(inner);
+        frag.appendChild(outer);
+      });
+      node.replaceWith(frag);
+    } else if (node.nodeType === Node.ELEMENT_NODE) {
+      [...node.childNodes].forEach(splitNode);
+    }
+  };
+  [...el.childNodes].forEach(splitNode);
 });
 
 /* ---------- Reveal on view ---------- */
