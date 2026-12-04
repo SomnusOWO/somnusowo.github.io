@@ -519,7 +519,7 @@ function drawOrderflow(ctx, w, h, t) {
 
 /* ---------------- Data ---------------- */
 export const projects = [
-  { title: 'OrderFlow WASM Terminal', tags: 'Rust WASM • Hyperliquid • Binance • Order Flow', meta: 'Real-time order flow terminal in the browser. CVD, OI, dual DOM and VPVR bands.', href: '/lab/orderflow/', draw: drawOrderflow },
+  { title: 'OrderFlow WASM Terminal', tags: 'Rust WASM • Multi-Exchange • TPO • DOM & Tape', meta: 'Real-time order flow terminal in the browser. Candles, TPO market profile, live DOM, trade tape, OI and liquidations.', href: '/lab/orderflow/', draw: drawOrderflow },
   { title: 'Alpha Factory', tags: 'Python • NumPy • DSL / AST • Statistics', meta: 'Automated factor mining: a safe Fast-Expression DSL, GP evolution and a locked out-of-sample statistical audit.', href: '/cv/', draw: drawAlpha },
   { title: 'Flappy Bill', tags: 'Kotlin • Jetpack Compose • Android', meta: 'Procedural Android game. Canvas skyline + synthesized PCM audio. Zero image or audio assets.', href: 'https://github.com/SomnusOWO/kotlinfinal', draw: drawFlappy },
   { title: 'Copy-Trading Monorepo', tags: 'Python • WebSockets • SQLite • Ops', meta: 'Hyperliquid signal monitoring, Binance Futures execution and a 16-task verification suite that runs in about 2 seconds.', href: '/portfolio/copy-trading/', draw: drawCopy },

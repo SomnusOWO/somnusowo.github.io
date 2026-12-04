@@ -1,0 +1,1 @@
+var e=null;function t(){return e??=import(`/lab/orderflow/assets/w-venue-pack-Dg_b3I-U.js`).then(()=>globalThis.tradoorVenues),e.catch(()=>{e=null}),e}export{t as loadVenues};

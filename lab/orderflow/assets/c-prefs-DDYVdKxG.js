@@ -1,0 +1,1 @@
+var e=`tradoor:`;function t(t){try{return localStorage.getItem(e+t)}catch{return null}}function n(t,n){try{localStorage.setItem(e+t,n)}catch{}}function r(e){let n=t(e);if(n===null)return null;try{return JSON.parse(n)}catch{return null}}export{t as n,n as r,r as t};

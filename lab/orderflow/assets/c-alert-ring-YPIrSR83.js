@@ -1,0 +1,1 @@
+import{alertSound as e}from"./c-sounds-W3M3uGYg.js";function t(t,n,r,i){if(e(),typeof Notification<`u`&&Notification.permission===`granted`&&document.hidden)try{let e=new Notification(n,{body:r,tag:`tradoor-alert-${t}`});e.onclick=()=>{window.focus(),i(),e.close()}}catch{}}export{t as ring};

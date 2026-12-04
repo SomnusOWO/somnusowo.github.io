@@ -1,0 +1,1 @@
+import{h as e}from"./c-solid-BYwzh2FW.js";import{t}from"./c-prefs-DDYVdKxG.js";var[n,r]=e(Number(t(`tradeAccounts`))>0);export{n,r as t};

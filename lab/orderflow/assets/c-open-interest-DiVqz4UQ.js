@@ -1,0 +1,1 @@
+var e=[`binance-usdt`,`bybit-usdt`,`okx-usdt`,`deribit-usd`,`hyperliquid-usd`,`binance-usd`,`bybit-usd`,`okx-usd`,`blofin-usdt`];(1<<e.length)-1;function t(e){return e.replace(/(USDT|USDC|FDUSD|BUSD|USD)$/,``)||e}export{t as n,e as t};
