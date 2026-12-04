@@ -1,12 +1,13 @@
 // Hybrid Dual-Source (Hyperliquid + Binance Futures/Vision) data engine & DOM persistence.
 // Pure ES module safe for both browser execution and Node.js testing.
 
-import { computeLevels, roundPx } from './levels.js?v=11';
+import { computeLevels, roundPx } from './levels.js?v=12';
 
 export const INTERVAL_MS = {
   '1m': 60_000,
   '5m': 300_000,
   '15m': 900_000,
+  '30m': 1_800_000,
   '1h': 3_600_000,
   '4h': 14_400_000,
   '1d': 86_400_000,
@@ -15,6 +16,7 @@ export const INTERVAL_MS = {
 export const SYM_CFG = {
   ETHUSDT: { hl: 'ETH', bn: 'ETHUSDT', tapeMin: 50_000 },
   BTCUSDT: { hl: 'BTC', bn: 'BTCUSDT', tapeMin: 50_000 },
+  SOLUSDT: { hl: 'SOL', bn: 'SOLUSDT', tapeMin: 25_000 },
   HYPEUSDT: { hl: 'HYPE', bn: 'HYPEUSDT', tapeMin: 20_000 },
 };
 
@@ -29,6 +31,8 @@ const _hlCtxCache = new Map();   // 'all' -> { ts, byCoin }
 const _bn1hCache = new Map();    // key -> { ts, bars }
 const _domCache = new Map();     // `${sym}:${mode}` -> { ts, data }
 const _deepDomCache = new Map(); // `${sym}:${mode}` -> { checkedAt, futOb, spotOb, futTs, spotTs, spotOk }
+const _fpTradesCache = new Map(); // `${sym}:${mode}` -> { ts, trades }
+const _tpoCache = new Map();      // `${sym}:${sessions}` -> { ts, bars }
 
 export function isBnFutBlocked() {
   return bnFutBlocked;
@@ -439,7 +443,7 @@ async function getDeepBooks(symbol, useBnFut) {
   return entry;
 }
 
-function readDomSnapshots(symbol) {
+export function readDomSnapshots(symbol) {
   const st = getStorage();
   if (!st) return [];
   try {
@@ -451,7 +455,7 @@ function readDomSnapshots(symbol) {
   }
 }
 
-function recordDomSnapshot(symbol, rows) {
+export function recordDomSnapshot(symbol, rows) {
   const prev = readDomSnapshots(symbol);
   const now = Date.now();
   const lastTs = prev.length ? Number(prev[prev.length - 1].ts || 0) : 0;
@@ -1007,4 +1011,180 @@ export async function refreshLevelInputs(symbol, mode = 'hybrid') {
     spot1h: Array.isArray(spotRes) && spotRes.length ? spotRes : null,
     perp1h: Array.isArray(perpRes) && perpRes.length ? perpRes : null,
   };
+}
+
+/**
+ * Fetch an order book REST snapshot with `lastUpdateId` for WebSocket `BookSync`.
+ */
+export async function fetchBookSnapshotForSync(symbol, venue = 'bn-perp') {
+  const cfg = SYM_CFG[symbol] || { hl: symbol.replace(/USDT$/, ''), bn: symbol };
+  const raw =
+    venue === 'bn-spot'
+      ? await fetchBnSpotJson(`/api/v3/depth?symbol=${cfg.bn}&limit=500`)
+      : await fetchBnFutJson(`/fapi/v1/depth?symbol=${cfg.bn}&limit=500`);
+  if (!raw || !Array.isArray(raw.bids) || !Array.isArray(raw.asks)) return null;
+  const lastUpdateId = Number(raw.lastUpdateId);
+  if (!Number.isFinite(lastUpdateId)) return null;
+  return {
+    lastUpdateId,
+    bids: raw.bids.map(([p, q]) => [Number(p), Number(q)]),
+    asks: raw.asks.map(([p, q]) => [Number(p), Number(q)]),
+  };
+}
+
+/**
+ * Expose the 10-minute cached deep REST books so live WebSocket order books
+ * can merge deeper tails seamlessly without redundant REST weight.
+ */
+export async function fetchDeepBooksForSync(symbol, mode = 'hybrid') {
+  const wantBnFut = mode === 'hybrid' && !bnFutBlocked;
+  return getDeepBooks(symbol, wantBnFut);
+}
+
+/**
+ * Fetch recent historical trades (up to `pages` x 1,000 aggTrades backwards)
+ * to populate the client-side Footprint series immediately on switch.
+ */
+export async function fetchRecentTradesForFootprint(
+  symbol,
+  mode = 'hybrid',
+  { pages = 3, maxAgeMs = 3_600_000 } = {},
+) {
+  const cacheKey = `${symbol}:${mode}`;
+  const hit = _fpTradesCache.get(cacheKey);
+  if (hit && Date.now() - hit.ts < 30_000) {
+    return hit.trades;
+  }
+
+  const cfg = SYM_CFG[symbol] || { hl: symbol.replace(/USDT$/, ''), bn: symbol };
+  const wantBnFut = mode === 'hybrid' && !bnFutBlocked;
+  const cutoffTs = Date.now() - maxAgeMs;
+  const byId = new Map();
+
+  const ingestBnPage = (raw, venue) => {
+    if (!Array.isArray(raw) || !raw.length) return { firstId: null, oldestTs: null };
+    let firstId = Infinity;
+    let oldestTs = Infinity;
+    for (const tr of raw) {
+      const id = Number(tr.a);
+      const time = Math.trunc(Number(tr.T));
+      const price = Number(tr.p);
+      const qty = Number(tr.q);
+      if (!Number.isFinite(id) || !Number.isFinite(time) || !Number.isFinite(price) || !Number.isFinite(qty)) {
+        continue;
+      }
+      if (id < firstId) firstId = id;
+      if (time < oldestTs) oldestTs = time;
+      if (price > 0 && qty > 0) {
+        byId.set(id, { id, time, price, qty, isSell: Boolean(tr.m), venue });
+      }
+    }
+    return {
+      firstId: Number.isFinite(firstId) ? firstId : null,
+      oldestTs: Number.isFinite(oldestTs) ? oldestTs : null,
+    };
+  };
+
+  if (mode === 'hl') {
+    const hlTrades = await fetchHlRecentTrades(cfg.hl);
+    const out = hlTrades.map((tr) => ({
+      id: tr.id,
+      time: Math.trunc(tr.ts),
+      price: tr.price,
+      qty: tr.qty,
+      isSell: Boolean(tr.isSell),
+      venue: 'HL',
+    }));
+    _fpTradesCache.set(cacheKey, { ts: Date.now(), trades: out });
+    return out;
+  }
+
+  const fetchPage = (fromId) => {
+    const q = fromId !== null ? `&fromId=${fromId}` : '';
+    if (wantBnFut) {
+      return fetchBnFutJson(`/fapi/v1/aggTrades?symbol=${cfg.bn}&limit=1000${q}`).then((r) => ({
+        raw: r,
+        venue: 'PERP',
+      }));
+    }
+    return fetchBnSpotJson(`/api/v3/aggTrades?symbol=${cfg.bn}&limit=1000${q}`).then((r) => ({
+      raw: r,
+      venue: 'SPOT',
+    }));
+  };
+
+  let nextFromId = null;
+  for (let p = 0; p < pages; p++) {
+    const res = await fetchPage(nextFromId);
+    const { firstId, oldestTs } = ingestBnPage(res.raw, res.venue);
+    if (firstId === null || firstId <= 0 || (oldestTs !== null && oldestTs < cutoffTs)) {
+      break;
+    }
+    nextFromId = Math.max(0, firstId - 1000);
+    if (nextFromId === 0 && p > 0) break;
+  }
+
+  // Fallback to HL recent trades if both Binance Futures & Vision Spot returned nothing
+  if (byId.size === 0) {
+    const hlTrades = await fetchHlRecentTrades(cfg.hl);
+    const out = hlTrades.map((tr) => ({
+      id: tr.id,
+      time: Math.trunc(tr.ts),
+      price: tr.price,
+      qty: tr.qty,
+      isSell: Boolean(tr.isSell),
+      venue: 'HL',
+    }));
+    _fpTradesCache.set(cacheKey, { ts: Date.now(), trades: out });
+    return out;
+  }
+
+  const trades = [...byId.values()].sort((a, b) => a.time - b.time || a.id - b.id);
+  _fpTradesCache.set(cacheKey, { ts: Date.now(), trades });
+  return trades;
+}
+
+/**
+ * Fetch 30m OHLC bars covering `sessions + 1` UTC days for FerroChart `addTpo`.
+ */
+export async function fetchTpoBars(symbol, sessions = 5) {
+  const cacheKey = `${symbol}:${sessions}`;
+  const hit = _tpoCache.get(cacheKey);
+  if (hit && Date.now() - hit.ts < 60_000) {
+    return hit.bars;
+  }
+
+  const cfg = SYM_CFG[symbol] || { hl: symbol.replace(/USDT$/, ''), bn: symbol };
+  const count = Math.min(350, (sessions + 1) * 48);
+  let rawBars = await fetchHlCandles(cfg.hl, '30m', count);
+
+  if (!rawBars || rawBars.length < 16) {
+    const bnRaw = !bnFutBlocked
+      ? await fetchBnFutJson(`/fapi/v1/klines?symbol=${cfg.bn}&interval=30m&limit=${count}`)
+      : null;
+    const bnBars = parseBnKlines(bnRaw);
+    if (bnBars.length) rawBars = bnBars;
+    else {
+      const spotRaw = await fetchBnSpotJson(`/api/v3/klines?symbol=${cfg.bn}&interval=30m&limit=${count}`);
+      const spotBars = parseBnKlines(spotRaw);
+      if (spotBars.length) rawBars = spotBars;
+    }
+  }
+
+  const sorted = (rawBars || [])
+    .filter((b) => Number.isFinite(b.time) && Number.isFinite(b.high) && Number.isFinite(b.low))
+    .sort((a, b) => a.time - b.time);
+
+  const out = {
+    time: Float64Array.from(sorted.map((b) => Math.trunc(b.time))),
+    open: Float64Array.from(sorted.map((b) => b.open)),
+    high: Float64Array.from(sorted.map((b) => b.high)),
+    low: Float64Array.from(sorted.map((b) => b.low)),
+    close: Float64Array.from(sorted.map((b) => b.close)),
+  };
+
+  if (sorted.length) {
+    _tpoCache.set(cacheKey, { ts: Date.now(), bars: out });
+  }
+  return out;
 }

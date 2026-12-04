@@ -12,7 +12,7 @@ check-site:
 	python3 scripts/check_site.py
 
 check-js:
-	node --check assets/js/_main.js lab/lab.js lab/hero.js lab/reel.js lab/thumbs.js lab/orderflow/levels.js lab/orderflow/data.js lab/orderflow/app.js
+	node --check assets/js/_main.js lab/lab.js lab/hero.js lab/reel.js lab/thumbs.js lab/orderflow/levels.js lab/orderflow/data.js lab/orderflow/orderflow-engine.js lab/orderflow/app.js
 	@echo "[ok] JS syntax: assets/js/_main.js lab/*.js lab/orderflow/*.js"
 
 check-css:

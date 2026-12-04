@@ -11,7 +11,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="modulepreload" href="./wasm/ferrochart_wasm.js" />
   <link rel="preload" href="./wasm/ferrochart_wasm_bg.wasm" as="fetch" crossorigin="anonymous" />
-  <link rel="stylesheet" href="./style.css?v=11" />
+  <link rel="stylesheet" href="./style.css?v=12" />
 </head>
 <body>
   <canvas class="bg-hex" id="bg-hex" aria-hidden="true"></canvas>
@@ -69,6 +69,7 @@
         <div class="capsule-group" id="sym-group">
           <button class="btn active" data-sym="ETHUSDT" type="button">ETHUSDT</button>
           <button class="btn" data-sym="BTCUSDT" type="button">BTCUSDT</button>
+          <button class="btn" data-sym="SOLUSDT" type="button">SOLUSDT</button>
           <button class="btn" data-sym="HYPEUSDT" type="button">HYPEUSDT</button>
         </div>
         <div class="capsule-group" id="tf-group">
@@ -79,13 +80,20 @@
           <button class="btn" data-tf="4h" type="button">4h</button>
           <button class="btn" data-tf="1d" type="button">1d</button>
         </div>
+        <div class="capsule-group" id="mode-group" role="group" aria-label="Chart mode">
+          <button class="btn active" data-chart-mode="candles" type="button">Candles</button>
+          <button class="btn" data-chart-mode="footprint" type="button">Footprint</button>
+          <button class="btn" data-chart-mode="tpo" type="button">TPO</button>
+        </div>
       </div>
 
       <div class="dock-right">
-        <div class="capsule-group" id="pane-group" role="group" aria-label="Toggle chart panes">
+        <div class="capsule-group" id="pane-group" role="group" aria-label="Toggle chart panes and overlays">
           <button class="btn active" data-pane="delta" type="button" aria-pressed="true">Delta</button>
           <button class="btn active" data-pane="cvd" type="button" aria-pressed="true">CVD</button>
           <button class="btn active" data-pane="oi" type="button" aria-pressed="true">OI</button>
+          <button class="btn" data-pane="heatmap" type="button" aria-pressed="false" title="Live order book depth heatmap">Heat</button>
+          <button class="btn active" data-pane="vp" type="button" aria-pressed="true" title="Visible-range volume profile (POC &amp; 70% VA)">VP</button>
           <button class="btn active" data-pane="legend" type="button" aria-pressed="true">Legend</button>
         </div>
         <button class="pill pill--sm toggle-on" id="btn-sr" type="button"><span class="roll">S/R Bands</span><i class="dot"></i></button>
@@ -105,7 +113,11 @@
       <div class="chart-card section section--3">
         <div class="chart-viewport">
           <div class="pane-legend" id="pane-legend">
-            <span><strong class="leg-p0">Pane0:</strong> HL Candles + VWAP/EMA</span>
+            <span id="leg-item-p0"><strong class="leg-p0">Pane0:</strong> <span id="l-p0-lbl">HL Candles + VWAP/EMA</span></span>
+            <button class="leg-pill is-hidden" id="leg-fp-mode" type="button" title="Toggle Footprint display mode (Bid×Ask / Delta)">FP: Bid×Ask</button>
+            <span class="leg-tpo is-hidden" id="leg-tpo-info">TPO 30m · 24h UTC · 70% VA</span>
+            <span class="leg-heat is-hidden" id="leg-heat-info">Heat: Live Depth</span>
+            <span class="leg-vp" id="leg-vp-info">VP: 70% VA</span>
             <span id="leg-item-delta"><strong class="leg-p1">Pane1:</strong> <span id="l-p1-lbl">Perp Delta ($M)</span></span>
             <span id="leg-item-cvd"><strong class="leg-p2">Pane2:</strong> <span id="l-p2-lbl">BN Perp CVD</span> <span id="l-pcvd">--</span> / <strong class="leg-p2s">Spot CVD</strong> <span id="l-scvd">--</span></span>
             <span id="leg-item-oi"><strong class="leg-p3">Pane3:</strong> <span id="l-p3-lbl">BN OI (k)</span></span>
@@ -126,8 +138,15 @@
       <aside class="sidebar section section--4">
         <div class="panel-card">
           <div class="card-hdr">
-            <span class="card-title">( DOM · $M )</span>
-            <span class="card-sub" id="dom-sub">Spot / BN Perp</span>
+            <span class="card-title">( DOM · LIVE )</span>
+            <div class="dom-hdr-ctrls">
+              <span class="card-sub" id="dom-sub">Spot / BN Perp</span>
+              <div class="capsule-group mini-caps" id="dom-view-group" role="group" aria-label="DOM view">
+                <button class="btn active" data-dom-view="depth" type="button">Depth</button>
+                <button class="btn" data-dom-view="ladder" type="button">Ladder</button>
+              </div>
+              <button class="mini-btn is-hidden" id="btn-dom-reset" type="button" title="Reset session ladder volume &amp; pull/stack">Reset</button>
+            </div>
           </div>
           <div class="imb-grid">
             <div class="imb-card">
@@ -139,26 +158,40 @@
               <div class="v" id="imb-fut">--</div>
             </div>
           </div>
+          <div class="dom-ladder-hdr is-hidden" id="dom-ladder-hdr">
+            <span>Vol</span><span>Bid</span><span>Sold</span><span>Price</span><span>Bought</span><span>Ask</span><span>P/S</span>
+          </div>
           <div class="dom-list" id="dom-list"></div>
         </div>
 
         <div class="panel-card">
           <div class="card-hdr">
-            <span class="card-title">( Positioning · BN 1H )</span>
+            <span class="card-title">( Positioning · Liqs )</span>
+            <span class="card-sub" id="liq-status">BN + BYB</span>
           </div>
           <div class="ratios-row">
             <div class="ratio-box"><div class="k">Top Pos.</div><div class="rv" id="r-top-pos">--</div></div>
             <div class="ratio-box"><div class="k">Top Acct.</div><div class="rv" id="r-top-acc">--</div></div>
             <div class="ratio-box"><div class="k">Global Acct.</div><div class="rv" id="r-glob-acc">--</div></div>
           </div>
+          <div class="liq-strip">
+            <div class="liq-box"><div class="k">Long Liqs</div><div class="v neg" id="liq-long">$0</div></div>
+            <div class="liq-box"><div class="k">Short Liqs</div><div class="v pos" id="liq-short">$0</div></div>
+          </div>
         </div>
 
         <div class="panel-card tape-card">
           <div class="card-hdr">
-            <span class="card-title" id="tape-title">( Tape ≥ $50k )</span>
+            <span class="card-title" id="tape-title">( Tape · Sweeps )</span>
             <div class="tape-ctrls">
+              <div class="tape-filt" id="tape-filt" role="group" aria-label="Tape filter">
+                <button class="tape-filt-btn" data-filt="10000" type="button">$10k</button>
+                <button class="tape-filt-btn active" data-filt="50000" type="button">$50k</button>
+                <button class="tape-filt-btn" data-filt="100000" type="button">$100k</button>
+                <button class="tape-filt-btn" data-filt="liqs" type="button">Liqs</button>
+              </div>
               <span class="card-sub" id="tape-count">Eco · Off</span>
-              <button class="tape-toggle" id="btn-tape-live" type="button" aria-pressed="false" title="Stream live large prints over WebSocket (Eco mode saves ~1.3 MB/min)">Live</button>
+              <button class="tape-toggle" id="btn-tape-live" type="button" aria-pressed="false" title="Stream live large sweeps over WebSocket (Eco mode pauses tick-by-tick trades)">Live</button>
             </div>
           </div>
           <div class="tape-list" id="tape-list"></div>
@@ -212,12 +245,12 @@
         </div>
       </div>
       <div class="footer__bottom">
-        <span>© 2026 Yu You-Jie · Browser-side Hyperliquid &amp; Binance Vision streams</span>
-        <span>Chart engine: <a href="./wasm/NOTICE-ferrochart.txt">FerroChart 0.4.0 (Apache-2.0)</a></span>
+        <span>© 2026 Yu You-Jie · Browser-side Hyperliquid, Binance &amp; Bybit streams</span>
+        <span>Chart engine: <a href="./wasm/NOTICE-ferrochart.txt">FerroChart 0.4.0 (Apache-2.0)</a> · OrderFlow Architecture</span>
       </div>
     </div>
   </footer>
 
-  <script type="module" src="./app.js?v=11"></script>
+  <script type="module" src="./app.js?v=12"></script>
 </body>
 </html>

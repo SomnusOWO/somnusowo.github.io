@@ -1,14 +1,39 @@
 import init, { FerroChart } from './wasm/ferrochart_wasm.js';
-import { computeLevels } from './levels.js?v=11';
+import { computeLevels } from './levels.js?v=12';
 import {
   INTERVAL_MS,
   SYM_CFG,
   buildBootstrapData,
   buildDomData,
+  fetchBookSnapshotForSync,
+  fetchDeepBooksForSync,
+  fetchRecentTradesForFootprint,
+  fetchTpoBars,
+  isBnFutBlocked,
   pollBinanceFuturesLive,
   pollBinanceOiOnly,
+  readDomSnapshots,
+  recordDomSnapshot,
   refreshLevelInputs,
-} from './data.js?v=11';
+} from './data.js?v=12';
+import {
+  BookSync,
+  LiqTracker,
+  LiveBook,
+  LiveCandleFeed,
+  PrintsRing,
+  SweepTape,
+  VENUE_HL,
+  VENUE_PERP,
+  VENUE_SPOT,
+  buildLiveDomRows,
+  footprintStep,
+  heatStep,
+  parseBinanceForceOrder,
+  parseBybitLiquidation,
+  sampleDepthSnapshot,
+  tpoStep,
+} from './orderflow-engine.js?v=12';
 
 const reduceMotion = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -25,6 +50,30 @@ const CHART_PALETTES = {
     oiLine: '#1b2cf2',
     oiTop: 'rgba(27,44,242,0.16)',
     oiBottom: 'rgba(27,44,242,0.01)',
+    vpPoc: 'rgba(27,44,242,0.52)',
+    vpVa: 'rgba(27,44,242,0.18)',
+    vpOut: 'rgba(13,14,19,0.08)',
+    vpPocLine: '#1b2cf2',
+    heatmap: [
+      'rgba(240,241,250,0.0)',
+      'rgba(27,44,242,0.16)',
+      'rgba(2,132,199,0.34)',
+      'rgba(217,119,6,0.56)',
+      'rgba(220,38,38,0.78)',
+    ],
+    footprint: {
+      buy: '#059669',
+      sell: '#dc2626',
+      volume: '#1b2cf2',
+      text: '#0d0e13',
+      poc: '#1b2cf2',
+    },
+    tpo: {
+      letters: '#1b2cf2',
+      profile: '#6b6e7a',
+      poc: '#d97706',
+      initialBalance: '#059669',
+    },
     supLayer: [
       ['rgba(27,44,242,0.50)', 'rgba(27,44,242,0.065)'],
       ['rgba(5,150,105,0.52)', 'rgba(5,150,105,0.07)'],
@@ -52,6 +101,30 @@ const CHART_PALETTES = {
     oiLine: '#a78bfa',
     oiTop: 'rgba(167,139,250,0.22)',
     oiBottom: 'rgba(167,139,250,0.02)',
+    vpPoc: 'rgba(96,165,250,0.58)',
+    vpVa: 'rgba(82,102,255,0.22)',
+    vpOut: 'rgba(241,243,250,0.10)',
+    vpPocLine: '#60a5fa',
+    heatmap: [
+      'rgba(19,23,34,0.0)',
+      'rgba(30,58,138,0.24)',
+      'rgba(56,189,248,0.44)',
+      'rgba(245,158,11,0.66)',
+      'rgba(248,113,113,0.85)',
+    ],
+    footprint: {
+      buy: '#22c55e',
+      sell: '#ef4444',
+      volume: '#60a5fa',
+      text: '#f1f3fa',
+      poc: '#fbbf24',
+    },
+    tpo: {
+      letters: '#60a5fa',
+      profile: '#9499ad',
+      poc: '#fbbf24',
+      initialBalance: '#22c55e',
+    },
     supLayer: [
       ['rgba(56,189,248,0.62)', 'rgba(56,189,248,0.09)'],
       ['rgba(34,197,94,0.58)', 'rgba(34,197,94,0.08)'],
@@ -69,20 +142,28 @@ const CHART_PALETTES = {
   },
 };
 
-function getStoredTheme() {
+function readStorage(key, fallback = null) {
   try {
-    const saved = localStorage.getItem('of_theme_v1');
-    return saved === 'dark' ? 'dark' : 'light';
+    const v = localStorage.getItem(key);
+    return v !== null ? v : fallback;
   } catch {
-    return 'light';
+    return fallback;
   }
 }
 
-let curTheme = getStoredTheme();
+function writeStorage(key, val) {
+  try {
+    localStorage.setItem(key, val);
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+let curTheme = readStorage('of_theme_v1') === 'dark' ? 'dark' : 'light';
 document.documentElement.dataset.theme = curTheme;
 
 function getStoredPanes() {
-  const defaults = { delta: true, cvd: true, oi: true, legend: true };
+  const defaults = { delta: true, cvd: true, oi: true, heatmap: false, vp: true, legend: true };
   try {
     const raw = localStorage.getItem('of_panes_v1');
     if (!raw) return defaults;
@@ -91,6 +172,8 @@ function getStoredPanes() {
       delta: parsed.delta !== false,
       cvd: parsed.cvd !== false,
       oi: parsed.oi !== false,
+      heatmap: parsed.heatmap === true,
+      vp: parsed.vp !== false,
       legend: parsed.legend !== false,
     };
   } catch {
@@ -99,8 +182,21 @@ function getStoredPanes() {
 }
 
 const paneState = getStoredPanes();
-function getPaneKey() {
-  return `${paneState.delta ? 1 : 0}${paneState.cvd ? 1 : 0}${paneState.oi ? 1 : 0}`;
+
+const storedMode = readStorage('of_chart_mode_v1', 'candles');
+let chartMode = storedMode === 'footprint' || storedMode === 'tpo' ? storedMode : 'candles';
+let fpSubMode = readStorage('of_fp_submode_v1', 'bidAsk') === 'delta' ? 'delta' : 'bidAsk';
+let domView = readStorage('of_dom_view_v1', 'depth') === 'ladder' ? 'ladder' : 'depth';
+const storedFilt = readStorage('of_tape_filt_v1', '50000');
+let tapeFilter = ['10000', '50000', '100000', 'liqs'].includes(storedFilt) ? storedFilt : '50000';
+let tapeLive = readStorage('of_tape_live_v1') === '1';
+
+function getPaneKey(refPx = 0) {
+  const stepTag =
+    chartMode !== 'candles' || paneState.heatmap
+      ? `${curSymbol}:${Math.round(refPx > 0 ? heatStep(refPx) * 1e6 : 0)}`
+      : '';
+  return `${chartMode}:${fpSubMode}:${paneState.heatmap ? 1 : 0}:${paneState.delta ? 1 : 0}${paneState.cvd ? 1 : 0}${paneState.oi ? 1 : 0}:${stepTag}`;
 }
 
 let wasmReady = false;
@@ -111,6 +207,9 @@ let chartTheme = '';
 let chartPaneKey = '';
 let srLayerId = null;
 let candlesSeries = null;
+let heatmapSeries = null;
+let footprintSeries = null;
+let tpoSeries = null;
 let deltaSeries = null;
 let perpCvdSeries = null;
 let spotCvdSeries = null;
@@ -128,12 +227,19 @@ let srLines = [];
 let hlWs = null;
 let spotWs = null;
 let bnFutWs = null;
+let bnLiqWs = null;
+let bybLiqWs = null;
+
 let domTimer = null;
+let domFlushTimer = null;
+let heatSampleTimer = null;
+let fpFlushTimer = null;
 let liveTimer = null;
 let levelsTimer = null;
 let levelInputsTimer = null;
 let hideWsTimer = null;
 let retryTimer = null;
+
 let sessionSeq = 0;
 let wsSeq = 0;
 let lastLevelsComputeTs = 0;
@@ -146,26 +252,45 @@ let lastStatusLabel = '';
 let srPulseTimer = null;
 let tabHibernated = false;
 
-function getStoredTapeLive() {
-  try {
-    return localStorage.getItem('of_tape_live_v1') === '1';
-  } catch {
-    return false;
-  }
-}
-let tapeLive = getStoredTapeLive();
-
 let lastBootstrapData = null;
 let lastLevels = null;
 let lastDom = null;
 let cachedDailyBars = [];
 let cachedBn1h = [];
 let cachedSpot1h = [];
+let cachedDeepBooks = null;
 let lastCandleTimes = [];
 let lastInitialVisibleCount = 160;
 
 const clientCache = new Map();
 const inflightBootstrap = new Map();
+const depthHistoryBySym = new Map();
+
+// Live order-flow engines
+let futBook = new LiveBook(2_000);
+let hlFallbackBook = new LiveBook(500);
+let spotBook = new LiveBook(2_000);
+let futBookSync = new BookSync(futBook, false);
+let hlFallbackSync = new BookSync(hlFallbackBook, true);
+let spotBookSync = new BookSync(spotBook, false);
+let printsRing = new PrintsRing();
+const sweepTape = new SweepTape();
+const liqTracker = new LiqTracker(60);
+let liveFeed = new LiveCandleFeed(INTERVAL_MS[curInterval] || 300_000);
+
+let lastFutSnapAt = 0;
+let lastSpotSnapAt = 0;
+let futSnapInFlight = false;
+let spotSnapInFlight = false;
+let lastRenderedDomVer = -1;
+let lastRenderedTapeVer = -1;
+let lastRenderedLiqVer = -1;
+let lastHeatAppendMs = 0;
+let lastFpAppendMs = 0;
+let lastFpRingCount = 0;
+let fpHydrated = false;
+let lastTpoBarTime = 0;
+let tpoHydrated = false;
 
 let basePerpCvd = 0;
 let baseSpotCvd = 0;
@@ -186,8 +311,6 @@ let futLiveOk = false;
 let liveFutLast = 0;
 let liveSpotLast = 0;
 let liveOiK = 0;
-let tapeRows = [];
-let largePrintCount = 0;
 
 const $ = (id) => document.getElementById(id);
 
@@ -202,6 +325,23 @@ function fmtPx(px) {
   if (px >= 100) return `$${px.toFixed(2)}`;
   if (px >= 1) return `$${px.toFixed(3)}`;
   return `$${px.toFixed(4)}`;
+}
+
+function fmtCompactUsd(usd) {
+  if (!Number.isFinite(usd) || usd <= 0) return '$0';
+  if (usd >= 1e6) return `$${(usd / 1e6).toFixed(2)}M`;
+  if (usd >= 1e3) return `$${(usd / 1e3).toFixed(1)}k`;
+  return `$${usd.toFixed(0)}`;
+}
+
+function wantsTradeStream() {
+  return tapeLive || chartMode === 'footprint' || domView === 'ladder';
+}
+
+function activePerpBook() {
+  if (curMode === 'hybrid' && curBnFutActive && futBook.synced) return futBook;
+  if (hlFallbackBook.synced) return hlFallbackBook;
+  return futBook.synced ? futBook : hlFallbackBook;
 }
 
 function setWsStatus(live, label, { paused = false } = {}) {
@@ -353,7 +493,7 @@ function renderSpotSpec(val) {
 function renderBasisSpec(diff) {
   const ref = liveSpotLast > 0 ? liveSpotLast : (liveFutLast > 0 ? liveFutLast : 1);
   const bps = (diff / ref) * 10000;
-  const dec = (liveFutLast > 0 && liveFutLast < 200) ? 3 : 2;
+  const dec = liveFutLast > 0 && liveFutLast < 200 ? 3 : 2;
   const el = $('m-basis');
   if (!el) return;
   el.textContent = `${diff >= 0 ? '+' : ''}${diff.toFixed(dec)} (${bps >= 0 ? '+' : ''}${bps.toFixed(1)}bp)`;
@@ -398,6 +538,12 @@ function updateBasisHeader() {
 }
 
 function updatePaneLegend(bnActive) {
+  const p0El = $('l-p0-lbl');
+  if (p0El) {
+    if (chartMode === 'tpo') p0El.textContent = 'Market Profile (TPO)';
+    else if (chartMode === 'footprint') p0El.textContent = 'HL Candles + Footprint';
+    else p0El.textContent = 'HL Candles + VWAP/EMA';
+  }
   $('l-p1-lbl').textContent = bnActive ? 'Perp Delta ($M)' : 'HL Flow Proxy ($M)';
   $('l-p2-lbl').textContent = bnActive ? 'BN Perp CVD' : 'HL Cumul. Flow';
   $('l-p3-lbl').textContent = bnActive ? 'BN OI (k)' : 'HL OI (k)';
@@ -435,6 +581,17 @@ function updateRegimeHeader(levels, animate = false) {
   el.title = `${levels.regimeNote || ''} | ${levels.vpvrSource || ''} | ATR1D ${fmtPx(levels.atr1d)} | EMA50 ${fmtPx(levels.ema50)}`;
   if (animate) prepareMetricCountUp('regime', dist, render, { delay: 250, el });
   else updateMetricValue('regime', dist, render, el);
+}
+
+function lowerBoundTime(arr, target) {
+  let lo = 0;
+  let hi = arr.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (arr[mid] < target) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
 }
 
 function buildSrLayerCommands(ctx) {
@@ -482,6 +639,130 @@ function buildSrLayerCommands(ctx) {
     const [line, fill] = pal.supLayer[idx] || pal.supLayer[pal.supLayer.length - 1];
     pushBand(z.lo, z.hi, line, fill, 'solid');
   });
+  return cmds;
+}
+
+function buildVpLayerCommands(ctx) {
+  if (!paneState.vp || chartMode === 'tpo' || !lastBootstrapData?.candles?.t?.length) return [];
+  const r = ctx.rect;
+  if (!r || r.width <= 40 || r.height <= 40) return [];
+  const c = lastBootstrapData.candles;
+  const n = c.t.length;
+
+  let iFrom = Math.max(0, n - lastInitialVisibleCount);
+  let iTo = n;
+  const tFrom = ctx.xToTime(r.x);
+  const tTo = ctx.xToTime(r.x + r.width);
+  if (Number.isFinite(tFrom) && Number.isFinite(tTo) && tTo > tFrom) {
+    iFrom = Math.max(0, lowerBoundTime(c.t, tFrom));
+    iTo = Math.min(n, lowerBoundTime(c.t, tTo) + 1);
+  }
+  if (iTo - iFrom < 2) return [];
+
+  let minL = Number.POSITIVE_INFINITY;
+  let maxH = Number.NEGATIVE_INFINITY;
+  for (let i = iFrom; i < iTo; i++) {
+    if (c.l[i] < minL) minL = c.l[i];
+    if (c.h[i] > maxH) maxH = c.h[i];
+  }
+  if (!Number.isFinite(minL) || !Number.isFinite(maxH) || maxH <= minL) return [];
+
+  const bins = 44;
+  const rowH = (maxH - minL) / bins;
+  const vol = new Float64Array(bins);
+  let total = 0;
+
+  for (let i = iFrom; i < iTo; i++) {
+    const qv = (c.v[i] || 0) * (c.c[i] || 1);
+    if (qv <= 0) continue;
+    const b0 = Math.max(0, Math.min(bins - 1, Math.floor((c.l[i] - minL) / rowH)));
+    const b1 = Math.max(0, Math.min(bins - 1, Math.floor((c.h[i] - minL) / rowH)));
+    const span = Math.max(1, b1 - b0 + 1);
+    const share = qv / span;
+    for (let k = b0; k <= b1; k++) {
+      vol[k] += share;
+    }
+    total += qv;
+  }
+  if (total <= 0) return [];
+
+  let pocIdx = 0;
+  let maxVol = 0;
+  for (let k = 0; k < bins; k++) {
+    if (vol[k] > maxVol) {
+      maxVol = vol[k];
+      pocIdx = k;
+    }
+  }
+  if (maxVol <= 0) return [];
+
+  let dn = pocIdx;
+  let up = pocIdx;
+  let vaSum = vol[pocIdx];
+  const target = total * 0.7;
+  while (vaSum < target && (dn > 0 || up < bins - 1)) {
+    const upV = up + 1 < bins ? vol[up + 1] : -1;
+    const dnV = dn - 1 >= 0 ? vol[dn - 1] : -1;
+    if (upV >= dnV && up + 1 < bins) {
+      up += 1;
+      vaSum += upV;
+    } else if (dn - 1 >= 0) {
+      dn -= 1;
+      vaSum += dnV;
+    } else {
+      break;
+    }
+  }
+
+  const pal = CHART_PALETTES[curTheme] || CHART_PALETTES.light;
+  const cmds = [];
+  const maxW = Math.min(r.width * 0.14, 96);
+  const xRight = r.x + r.width;
+
+  for (let k = 0; k < bins; k++) {
+    if (vol[k] <= 0) continue;
+    const yTop = ctx.priceToY(minL + (k + 1) * rowH);
+    const yBot = ctx.priceToY(minL + k * rowH);
+    if (!Number.isFinite(yTop) || !Number.isFinite(yBot)) continue;
+    const top = Math.min(yTop, yBot);
+    const bot = Math.max(yTop, yBot);
+    if (bot < r.y || top > r.y + r.height) continue;
+    const barW = Math.max(1, (vol[k] / maxVol) * maxW);
+    const color = k === pocIdx ? pal.vpPoc : (k >= dn && k <= up ? pal.vpVa : pal.vpOut);
+    cmds.push({
+      type: 'rect',
+      x: xRight - barW,
+      y: top,
+      width: barW,
+      height: Math.max(1, bot - top - 0.6),
+      color,
+    });
+  }
+
+  const pocPx = minL + (pocIdx + 0.5) * rowH;
+  const yPoc = ctx.priceToY(pocPx);
+  if (Number.isFinite(yPoc) && yPoc >= r.y && yPoc <= r.y + r.height) {
+    cmds.push({
+      type: 'line',
+      x1: xRight - maxW * 1.12,
+      y1: yPoc,
+      x2: xRight,
+      y2: yPoc,
+      color: pal.vpPocLine,
+      width: 1,
+      dash: 'dotted',
+    });
+  }
+
+  return cmds;
+}
+
+function buildOverlayLayerCommands(ctx) {
+  const cmds = buildSrLayerCommands(ctx);
+  if (paneState.vp && chartMode !== 'tpo') {
+    const vp = buildVpLayerCommands(ctx);
+    for (let i = 0; i < vp.length; i++) cmds.push(vp[i]);
+  }
   return cmds;
 }
 
@@ -632,13 +913,14 @@ function buildSrSignature(levels) {
   const supSig = (levels.supports || []).map(fmtZ).join('|');
   const lvnSig = levels.lvn ? `${levels.lvn.lo}:${levels.lvn.hi}:${levels.lvn.mid}` : '';
   const taSig = levels.tacticalAbsorption ? `${levels.tacticalAbsorption.price}` : '';
-  return `${curTheme}::${resSig}::${supSig}::${lvnSig}::${taSig}`;
+  return `${curTheme}:${chartMode}::${resSig}::${supSig}::${lvnSig}::${taSig}`;
 }
 
 function renderLevels(levels) {
   updateRegimeHeader(levels);
   renderLevelsMatrix(levels);
-  if (!chart || !candlesSeries || !showSR || !levels) {
+  const priceLineTarget = candlesSeries || tpoSeries;
+  if (!chart || !priceLineTarget || !showSR || !levels) {
     clearSR();
     return;
   }
@@ -658,7 +940,7 @@ function renderLevels(levels) {
 
   const drawLine = (opts) => {
     try {
-      srLines.push(candlesSeries.createPriceLine({ ...opts, axisLabelVisible: true }));
+      srLines.push(priceLineTarget.createPriceLine({ ...opts, axisLabelVisible: true }));
       drawnPrices.push(opts.price);
     } catch (e) {
       console.warn('SR line err:', e);
@@ -782,6 +1064,10 @@ function closeWebSocketsOnly() {
   spotWs = null;
   detachAndCloseWs(bnFutWs);
   bnFutWs = null;
+  detachAndCloseWs(bnLiqWs);
+  bnLiqWs = null;
+  detachAndCloseWs(bybLiqWs);
+  bybLiqWs = null;
   hlWsOpen = false;
   spotWsOpen = false;
   bnFutWsOpen = false;
@@ -791,6 +1077,9 @@ function closeWebSocketsOnly() {
 function closeSocketsAndTimers() {
   closeWebSocketsOnly();
   if (domTimer) { clearInterval(domTimer); domTimer = null; }
+  if (domFlushTimer) { clearInterval(domFlushTimer); domFlushTimer = null; }
+  if (heatSampleTimer) { clearInterval(heatSampleTimer); heatSampleTimer = null; }
+  if (fpFlushTimer) { clearInterval(fpFlushTimer); fpFlushTimer = null; }
   if (liveTimer) { clearInterval(liveTimer); liveTimer = null; }
   if (levelsTimer) { clearInterval(levelsTimer); levelsTimer = null; }
   if (levelInputsTimer) { clearInterval(levelInputsTimer); levelInputsTimer = null; }
@@ -841,12 +1130,53 @@ function renderDOM(data) {
 
   const snapInfo = Number(data.snapshotCount || 0) > 0 ? ` · ${data.snapshotCount} snaps` : '';
   const srcName = data.perpSource === 'HL' ? 'HL l2Book' : 'BN Perp';
+  const liveTag = futBook.synced || hlFallbackBook.synced ? ' · WS' : '';
   $('dom-sub').textContent = data.spotDegraded
-    ? `${srcName} DOM${snapInfo}`
-    : `Spot / ${srcName}${snapInfo}`;
+    ? `${srcName}${liveTag}${snapInfo}`
+    : `Spot / ${srcName}${liveTag}${snapInfo}`;
+
+  const list = $('dom-list');
+  const ladHdr = $('dom-ladder-hdr');
+  const resetBtn = $('btn-dom-reset');
+  if (ladHdr) ladHdr.classList.toggle('is-hidden', domView !== 'ladder');
+  if (resetBtn) resetBtn.classList.toggle('is-hidden', domView !== 'ladder');
+
+  if (domView === 'ladder' && Array.isArray(data.ladderRows) && data.ladderRows.length) {
+    const maxBook = Math.max(0.25, ...data.ladderRows.map((r) => Math.max(r.bidM, r.askM)));
+    const maxVol = Math.max(0.05, ...data.ladderRows.map((r) => r.volM));
+    list.innerHTML = data.ladderRows.map((r) => {
+      const bW = Math.min(100, (r.bidM / maxBook) * 100);
+      const aW = Math.min(100, (r.askM / maxBook) * 100);
+      const vW = Math.min(100, (r.volM / maxVol) * 100);
+      const vColor = r.buyShare >= 0.5 ? 'var(--pos)' : 'var(--neg)';
+      const vTxt = r.volM >= 1 ? `${r.volM.toFixed(1)}M` : r.volM >= 0.01 ? `${(r.volM * 1000).toFixed(0)}k` : '';
+      const sTxt = r.soldM >= 0.01 ? (r.soldM >= 1 ? `${r.soldM.toFixed(1)}M` : `${(r.soldM * 1000).toFixed(0)}k`) : '';
+      const btTxt = r.boughtM >= 0.01 ? (r.boughtM >= 1 ? `${r.boughtM.toFixed(1)}M` : `${(r.boughtM * 1000).toFixed(0)}k`) : '';
+      let psTxt = '';
+      let psCls = '';
+      if (Math.abs(r.pullM) >= 0.02) {
+        psCls = r.pullM > 0 ? 'is-stack' : 'is-pull';
+        psTxt = `${r.pullM > 0 ? '+' : ''}${Math.abs(r.pullM) >= 1 ? r.pullM.toFixed(1) + 'M' : Math.round(r.pullM * 1000) + 'k'}`;
+      }
+      return `
+        <div class="dom-ladder-row ${r.isMid ? 'cur' : ''}">
+          <div class="lad-vol">
+            <div class="lad-vol-fill" style="width:${vW.toFixed(1)}%;background:${vColor}"></div>
+            <span class="lad-vol-txt">${vTxt}</span>
+          </div>
+          <div class="bar-track bid"><div class="seg-fb" style="width:${bW.toFixed(1)}%"></div></div>
+          <span class="lad-trd neg">${sTxt}</span>
+          <span class="dom-px" style="text-align:center">${r.label}</span>
+          <span class="lad-trd pos">${btTxt}</span>
+          <div class="bar-track ask"><div class="seg-fa" style="width:${aW.toFixed(1)}%"></div></div>
+          <span class="lad-ps ${psCls}">${psTxt}</span>
+        </div>
+      `;
+    }).join('');
+    return;
+  }
 
   const maxVol = Math.max(1.0, ...data.rows.map((r) => Math.max(r.totBidM, r.totAskM)));
-  const list = $('dom-list');
   list.innerHTML = data.rows.map((r) => {
     const sbW = (r.spotBidM / maxVol) * 100;
     const fbW = (r.futBidM / maxVol) * 100;
@@ -858,7 +1188,13 @@ function renderDOM(data) {
     if (r.wallState === 'SOLID') badgeHtml = '<span class="wall-badge wall-solid">SOLID</span>';
     else if (r.wallState === 'FLASH') badgeHtml = '<span class="wall-badge wall-flash">FLASH</span>';
     else if (r.wallState === 'NEW') badgeHtml = '<span class="wall-badge wall-new">NEW</span>';
-    const persTip = `Bid persistence ${(Number(r.bidPersist || 0) * 100).toFixed(0)}% / Ask persistence ${(Number(r.askPersist || 0) * 100).toFixed(0)}% (${data.snapshotCount || 0} local snapshots; SOLID/FLASH activates at 3)`;
+    const psVal = Number(r.pullStackM || 0);
+    let psHtml = '';
+    if (Math.abs(psVal) >= 0.05) {
+      const pCls = psVal > 0 ? 'is-stack' : 'is-pull';
+      psHtml = `<span class="ps-tag ${pCls}">${psVal > 0 ? '+' : ''}${psVal.toFixed(1)}</span>`;
+    }
+    const persTip = `Bid persistence ${(Number(r.bidPersist || 0) * 100).toFixed(0)}% / Ask persistence ${(Number(r.askPersist || 0) * 100).toFixed(0)}% · Pull/Stack ${psVal >= 0 ? '+' : ''}${psVal.toFixed(2)}M (${data.snapshotCount || 0} local snapshots)`;
     return `
       <div class="dom-row ${r.isCurrent ? 'cur' : ''}" title="${persTip}">
         <span class="dom-px">${r.label}</span>
@@ -870,10 +1206,40 @@ function renderDOM(data) {
           <div class="seg-sa" style="width:${saW.toFixed(1)}%"></div>
           <div class="seg-fa" style="width:${faW.toFixed(1)}%"></div>
         </div>
-        <span class="dom-val ${cls}">${(r.totBidM === 0 && r.totAskM === 0) ? '0' : valTxt}${badgeHtml}</span>
+        <span class="dom-val ${cls}">${(r.totBidM === 0 && r.totAskM === 0) ? '0' : valTxt}${psHtml}${badgeHtml}</span>
       </div>
     `;
   }).join('');
+}
+
+function flushLiveDomUi(force = false) {
+  const fBook = activePerpBook();
+  const ver = fBook.version + spotBook.version;
+  if (!force && ver === lastRenderedDomVer) return;
+  if (!fBook.synced) return;
+  lastRenderedDomVer = ver;
+
+  const deep = cachedDeepBooks || { futOb: { bids: [], asks: [] }, spotOb: { bids: [], asks: [] }, futTs: null, spotTs: null, spotOk: false };
+  const perpSource = curMode === 'hybrid' && curBnFutActive && futBook.synced ? 'BN' : 'HL';
+  const spotDegraded = curMode === 'hl' || (!spotBook.synced && !deep.spotOb?.bids?.length);
+  const snaps = readDomSnapshots(curSymbol);
+
+  const liveDom = buildLiveDomRows({
+    symbol: curSymbol,
+    futBook: fBook,
+    spotBook: curMode === 'hybrid' ? spotBook : null,
+    deepFutOb: perpSource === 'BN' ? deep.futOb : null,
+    deepSpotOb: curMode === 'hybrid' ? deep.spotOb : null,
+    deepFutTs: deep.futTs,
+    deepSpotTs: deep.spotTs,
+    snapshots: snaps,
+    perpSource,
+    spotDegraded,
+  });
+
+  if (!liveDom) return;
+  recordDomSnapshot(curSymbol, liveDom.rows);
+  renderDOM(liveDom);
 }
 
 async function refreshDOM(mySeq) {
@@ -882,6 +1248,16 @@ async function refreshDOM(mySeq) {
   const mode = curMode;
   try {
     lastDomFetchTs = Date.now();
+    const deep = await fetchDeepBooksForSync(sym, mode);
+    if (mySeq !== sessionSeq || curSymbol !== sym) return;
+    if (deep) cachedDeepBooks = deep;
+
+    if (activePerpBook().synced) {
+      flushLiveDomUi(true);
+      refreshLevelsLocal();
+      return;
+    }
+
     const data = await buildDomData(sym, mode, true);
     if (!data || mySeq !== sessionSeq || curSymbol !== sym) return;
     renderDOM(data);
@@ -894,54 +1270,121 @@ async function refreshDOM(mySeq) {
 function syncTapeControl() {
   const btn = $('btn-tape-live');
   const countEl = $('tape-count');
-  const listEl = $('tape-list');
+  const titleEl = $('tape-title');
+  const threshK = tapeFilter === 'liqs' ? 'LIQS' : `$${(Number(tapeFilter) / 1000).toFixed(0)}k`;
+  if (titleEl) {
+    titleEl.textContent = tapeFilter === 'liqs' ? '( Liquidations )' : `( Sweeps ≥ ${threshK} )`;
+  }
+
+  document.querySelectorAll('#tape-filt .tape-filt-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.filt === tapeFilter);
+  });
+
   if (btn) {
     btn.classList.toggle('is-on', tapeLive);
     btn.setAttribute('aria-pressed', String(tapeLive));
     btn.textContent = tapeLive ? 'Live ●' : 'Live';
   }
-  if (!tapeLive) {
+  if (!tapeLive && tapeFilter !== 'liqs') {
     if (countEl) countEl.textContent = 'Eco';
-    if (listEl && !tapeRows.length) {
-      listEl.innerHTML = '<div class="tape-empty">Eco mode pauses tick-by-tick trade streaming (~1.3 MB/min saved). Click Live to stream large prints.</div>';
-    }
-  } else {
-    if (countEl) countEl.textContent = largePrintCount > 0 ? `${largePrintCount} prints` : 'Streaming...';
-    if (listEl && !tapeRows.length) listEl.innerHTML = '';
   }
 }
 
-function pushTape(venue, isSell, price, qty, tsMs = Date.now()) {
-  if (!tapeLive) return;
-  const notional = price * qty;
-  const minThresh = SYM_CFG[curSymbol]?.tapeMin || 50_000;
-  if (notional < minThresh) return;
-  largePrintCount += 1;
-  const d = new Date(tsMs);
-  const hh = String(d.getHours()).padStart(2, '0');
-  const mm = String(d.getMinutes()).padStart(2, '0');
-  const ss = String(d.getSeconds()).padStart(2, '0');
-  tapeRows.unshift({
-    ts: `${hh}:${mm}:${ss}`,
-    venue,
-    isSell,
-    price,
-    k: notional / 1000,
-  });
-  if (tapeRows.length > 40) tapeRows.length = 40;
-  $('tape-count').textContent = `${largePrintCount} prints`;
-  $('tape-list').innerHTML = tapeRows.map((r) => {
+function renderLiqStatsUi(force = false) {
+  if (!force && liqTracker.version === lastRenderedLiqVer) return;
+  lastRenderedLiqVer = liqTracker.version;
+  const lEl = $('liq-long');
+  const sEl = $('liq-short');
+  const stEl = $('liq-status');
+  if (lEl) lEl.textContent = fmtCompactUsd(liqTracker.longUsd);
+  if (sEl) sEl.textContent = fmtCompactUsd(liqTracker.shortUsd);
+  if (stEl) {
+    stEl.textContent = liqTracker.count > 0 ? `${liqTracker.count} liqs` : (curMode === 'hl' ? 'BYB' : 'BN + BYB');
+  }
+}
+
+function renderTapeUi(force = false) {
+  const listEl = $('tape-list');
+  const countEl = $('tape-count');
+  if (!listEl) return;
+
+  if (tapeFilter === 'liqs') {
+    if (!force && liqTracker.version === lastRenderedTapeVer) return;
+    lastRenderedTapeVer = liqTracker.version;
+    if (countEl) countEl.textContent = `${liqTracker.count} liqs`;
+    if (!liqTracker.events.length) {
+      listEl.innerHTML = '<div class="tape-empty">Listening to Binance &amp; Bybit forced liquidations for this market…</div>';
+      return;
+    }
+    listEl.innerHTML = liqTracker.events.slice(0, 40).map((ev) => {
+      const d = new Date(ev.ts);
+      const ts = [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, '0')).join(':');
+      const badgeCls = ev.isLongLiq ? 'badge-liq-l' : 'badge-liq-s';
+      const sideCls = ev.isLongLiq ? 'neg' : 'pos';
+      const sideTxt = ev.isLongLiq ? 'LIQ L' : 'LIQ S';
+      return `
+        <div class="tape-row">
+          <span style="color:var(--ink-2)">${ts}</span>
+          <span class="badge ${badgeCls}">${esc(ev.venue)}</span>
+          <span class="${sideCls}" style="font-weight:700">${sideTxt}</span>
+          <span>${fmtPx(ev.price)}</span>
+          <span class="${sideCls}" style="text-align:right;font-weight:700">${fmtCompactUsd(ev.usd)}</span>
+        </div>
+      `;
+    }).join('');
+    return;
+  }
+
+  if (!force && sweepTape.version === lastRenderedTapeVer) return;
+  lastRenderedTapeVer = sweepTape.version;
+
+  const minUsd = Number(tapeFilter) || 50_000;
+  const rows = sweepTape.query({ minUsd, limit: 40 });
+
+  if (!tapeLive && rows.length === 0) {
+    if (countEl) countEl.textContent = 'Eco';
+    listEl.innerHTML = '<div class="tape-empty">Eco mode pauses tick-by-tick trade streaming (~1.3 MB/min saved). Click Live to stream sweep orders.</div>';
+    return;
+  }
+
+  if (countEl) {
+    countEl.textContent = rows.length > 0 ? `${rows.length} sweeps` : (tapeLive ? 'Streaming...' : 'Eco');
+  }
+
+  listEl.innerHTML = rows.map((r) => {
+    const d = new Date(r.ts);
+    const ts = [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, '0')).join(':');
     const badgeCls = r.venue === 'HL' ? 'badge-hl' : r.venue === 'PERP' ? 'badge-perp' : 'badge-spot';
+    const k = r.usd / 1000;
+    const cntHtml = r.count > 1 ? `<span class="sweep-cnt">×${r.count}</span>` : '';
     return `
       <div class="tape-row">
-        <span style="color:var(--ink-2)">${r.ts}</span>
-        <span class="badge ${badgeCls}">${r.venue}</span>
+        <span style="color:var(--ink-2)">${ts}</span>
+        <span class="badge ${badgeCls}">${esc(r.venue)}</span>
         <span class="${r.isSell ? 'neg' : 'pos'}" style="font-weight:700">${r.isSell ? 'SELL' : 'BUY'}</span>
         <span>${fmtPx(r.price)}</span>
-        <span class="${r.isSell ? 'neg' : 'pos'}" style="text-align:right;font-weight:700">$${r.k.toFixed(1)}k</span>
+        <span class="${r.isSell ? 'neg' : 'pos'}" style="text-align:right;font-weight:700">$${k.toFixed(1)}k${cntHtml}</span>
       </div>
     `;
   }).join('');
+}
+
+function handleIncomingTrade(venueCode, venueTag, isSell, price, qty, tsMs, allowHistorical = false) {
+  if (!Number.isFinite(price) || !Number.isFinite(qty) || price <= 0 || qty <= 0) return;
+  const now = Date.now();
+  const t = Math.trunc(tsMs || now);
+
+  printsRing.push(t, price, qty, !isSell, venueCode);
+  sweepTape.push(venueTag, isSell, price, qty, t, { allowHistorical });
+
+  if (venueCode === VENUE_PERP) {
+    futBook.traded(price, qty, !isSell, now);
+  } else if (venueCode === VENUE_SPOT) {
+    spotBook.traded(price, qty, !isSell, now);
+  } else if (venueCode === VENUE_HL) {
+    hlFallbackBook.traded(price, qty, !isSell, now);
+    if (!curBnFutActive) futBook.traded(price, qty, !isSell, now);
+  }
 }
 
 function upsertCandleBuffer(buf, bar) {
@@ -985,6 +1428,35 @@ function updateOiValue(oiK) {
   }
 }
 
+async function resyncBookSnapshot(mySeq, myWsSeq, venue) {
+  const mySym = curSymbol;
+  const now = Date.now();
+  if (venue === 'bn-perp') {
+    if (futSnapInFlight || now - lastFutSnapAt < 4_000) return;
+    futSnapInFlight = true;
+    lastFutSnapAt = now;
+    futBookSync.awaitSnapshot();
+  } else {
+    if (spotSnapInFlight || now - lastSpotSnapAt < 4_000) return;
+    spotSnapInFlight = true;
+    lastSpotSnapAt = now;
+    spotBookSync.awaitSnapshot();
+  }
+
+  try {
+    const snap = await fetchBookSnapshotForSync(mySym, venue);
+    if (!snap || mySeq !== sessionSeq || myWsSeq !== wsSeq || curSymbol !== mySym) return;
+    const sync = venue === 'bn-perp' ? futBookSync : spotBookSync;
+    const res = sync.snapshot(snap.lastUpdateId, snap.bids, snap.asks, Date.now());
+    if (res === 'gap') {
+      sync.awaitSnapshot();
+    }
+  } finally {
+    if (venue === 'bn-perp') futSnapInFlight = false;
+    else spotSnapInFlight = false;
+  }
+}
+
 async function pollLiveBinance(mySeq) {
   if (curMode !== 'hybrid' || !curBnFutActive) return;
   if (typeof document !== 'undefined' && document.hidden) return;
@@ -1017,18 +1489,26 @@ async function pollLiveBinance(mySeq) {
           candlesSeries?.update(prevBar);
           upsertCandleBuffer(lastBootstrapData?.candles, prevBar);
         }
-        const curBar = { time: cur.time, open: cur.open, high: cur.high, low: cur.low, close: cur.close, volume: cur.volume };
+        const applied = liveFeed.applyKline({
+          time: cur.time,
+          open: cur.open,
+          high: cur.high,
+          low: cur.low,
+          close: cur.close,
+          volume: cur.volume,
+        });
+        const curBar = applied || { time: cur.time, open: cur.open, high: cur.high, low: cur.low, close: cur.close, volume: cur.volume };
+        lastFutBarTime = curBar.time;
         candlesSeries?.update(curBar);
         upsertCandleBuffer(lastBootstrapData?.candles, curBar);
-        if (lastCandleTimes.length && cur.time > lastCandleTimes[lastCandleTimes.length - 1]) {
-          lastCandleTimes.push(cur.time);
+        if (lastCandleTimes.length && curBar.time > lastCandleTimes[lastCandleTimes.length - 1]) {
+          lastCandleTimes.push(curBar.time);
         }
-        liveFutLast = cur.close;
+        liveFutLast = curBar.close;
         updateBasisHeader();
         maybeRefreshLevelsOnTick();
       }
 
-      // Align Delta/CVD strictly with rendered candle timestamps <= lastFutBarTime
       const targetBar = cur.time <= lastFutBarTime ? cur : (prev && prev.time <= lastFutBarTime ? prev : null);
       if (targetBar && Number.isFinite(targetBar.time) && (!ivMs || targetBar.time % ivMs === 0) && targetBar.time >= lastBnBarTime) {
         if (targetBar.time > lastBnBarTime && lastBnBarTime > 0) {
@@ -1073,8 +1553,8 @@ function connectBnFutStream(mySeq) {
   const myIv = curInterval;
   const ivMs = INTERVAL_MS[myIv] || 0;
   const symLower = mySym.toLowerCase();
-  const streams = [`${symLower}@kline_${myIv}`, `${symLower}@markPrice`];
-  if (tapeLive) streams.push(`${symLower}@aggTrade`);
+  const streams = [`${symLower}@kline_${myIv}`, `${symLower}@markPrice`, `${symLower}@depth@100ms`];
+  if (wantsTradeStream()) streams.push(`${symLower}@aggTrade`);
   const fUrl = `wss://fstream.binance.com/market/stream?streams=${streams.join('/')}`;
 
   const openBnFut = () => {
@@ -1089,6 +1569,7 @@ function connectBnFutStream(mySeq) {
       bnFutWsOpen = true;
       futLiveOk = true;
       syncLiveBadge();
+      resyncBookSnapshot(mySeq, myWsSeq, 'bn-perp');
     };
     sock.onmessage = (ev) => {
       if (mySeq !== sessionSeq || myWsSeq !== wsSeq || curSymbol !== mySym || curInterval !== myIv || curMode !== 'hybrid') return;
@@ -1102,7 +1583,20 @@ function connectBnFutStream(mySeq) {
       const d = msg?.data;
       if (!d) return;
 
-      if (stream.includes('@kline_')) {
+      if (stream.includes('@depth')) {
+        const res = futBookSync.message(
+          {
+            reset: false,
+            bids: d.b || [],
+            asks: d.a || [],
+            first: Number(d.U),
+            last: Number(d.u),
+            prev: d.pu !== undefined ? Number(d.pu) : undefined,
+          },
+          Date.now(),
+        );
+        if (res === 'gap') resyncBookSnapshot(mySeq, myWsSeq, 'bn-perp');
+      } else if (stream.includes('@kline_')) {
         const k = d.k;
         if (!k || k.i !== myIv) return;
         const t = Number(k.t);
@@ -1114,23 +1608,26 @@ function connectBnFutStream(mySeq) {
         const pal = CHART_PALETTES[curTheme] || CHART_PALETTES.light;
 
         if (!hlWsOpen && t >= lastFutBarTime) {
-          lastFutBarTime = t;
-          const bnBar = {
+          const applied = liveFeed.applyKline({
             time: t,
             open: parseFloat(k.o),
             high: parseFloat(k.h),
             low: parseFloat(k.l),
             close: parseFloat(k.c),
             volume: parseFloat(k.v),
-          };
-          candlesSeries?.update(bnBar);
-          upsertCandleBuffer(lastBootstrapData?.candles, bnBar);
-          if (lastCandleTimes.length && t > lastCandleTimes[lastCandleTimes.length - 1]) {
-            lastCandleTimes.push(t);
+            closed: Boolean(k.x),
+          });
+          if (applied) {
+            lastFutBarTime = applied.time;
+            candlesSeries?.update(applied);
+            upsertCandleBuffer(lastBootstrapData?.candles, applied);
+            if (lastCandleTimes.length && applied.time > lastCandleTimes[lastCandleTimes.length - 1]) {
+              lastCandleTimes.push(applied.time);
+            }
+            liveFutLast = applied.close;
+            updateBasisHeader();
+            maybeRefreshLevelsOnTick();
           }
-          liveFutLast = bnBar.close;
-          updateBasisHeader();
-          maybeRefreshLevelsOnTick();
         }
 
         if ((t <= lastFutBarTime || !hlWsOpen) && t >= lastBnBarTime) {
@@ -1157,7 +1654,10 @@ function connectBnFutStream(mySeq) {
         const aid = Number(d.a || 0);
         if (aid > 0 && aid <= lastFutAggId) return;
         if (aid > lastFutAggId) lastFutAggId = aid;
-        pushTape('PERP', Boolean(d.m), parseFloat(d.p), parseFloat(d.q), Number(d.T || Date.now()));
+        const px = parseFloat(d.p);
+        const qty = parseFloat(d.q);
+        const ts = Number(d.T || Date.now());
+        handleIncomingTrade(VENUE_PERP, 'PERP', Boolean(d.m), px, qty, ts);
       }
     };
     sock.onclose = () => {
@@ -1194,8 +1694,11 @@ function connectHlStream(mySeq) {
       }
       hlWsOpen = true;
       syncLiveBadge();
-      const subs = [{ type: 'candle', coin, interval: myIv }];
-      if (tapeLive) subs.push({ type: 'trades', coin });
+      const subs = [
+        { type: 'candle', coin, interval: myIv },
+        { type: 'l2Book', coin },
+      ];
+      if (wantsTradeStream()) subs.push({ type: 'trades', coin });
       if (!curBnFutActive) subs.push({ type: 'activeAssetCtx', coin });
       for (const subscription of subs) {
         sock.send(JSON.stringify({ method: 'subscribe', subscription }));
@@ -1213,7 +1716,11 @@ function connectHlStream(mySeq) {
       const d = msg?.data;
       if (!ch || !d) return;
 
-      if (ch === 'candle') {
+      if (ch === 'l2Book' && Array.isArray(d.levels) && d.levels.length >= 2) {
+        const bids = (d.levels[0] || []).map((x) => [Number(x.px), Number(x.sz)]);
+        const asks = (d.levels[1] || []).map((x) => [Number(x.px), Number(x.sz)]);
+        hlFallbackSync.message({ reset: true, bids, asks }, Date.now());
+      } else if (ch === 'candle') {
         const t = Number(d.t);
         const o = Number(d.o);
         const h = Number(d.h);
@@ -1223,38 +1730,57 @@ function connectHlStream(mySeq) {
         if (![t, o, h, l, c, v].every(Number.isFinite)) return;
         if ((ivMs && t % ivMs !== 0) || (lastFutBarTime > 0 && t < lastFutBarTime)) return;
 
-        if (t > lastFutBarTime && lastFutBarTime > 0) {
-          if (!curBnFutActive) {
-            basePerpCvd += lastFutBarDelta;
-            hlLiveTradeDeltaM = 0;
-            lastBnBarTime = t;
-          }
-          lastFutBarTime = t;
-        } else if (lastFutBarTime === 0) {
-          lastFutBarTime = t;
+        if (t > lastFutBarTime && lastFutBarTime > 0 && !curBnFutActive) {
+          basePerpCvd += lastFutBarDelta;
+          hlLiveTradeDeltaM = 0;
+          lastBnBarTime = t;
         }
 
-        const hlBar = { time: t, open: o, high: h, low: l, close: c, volume: v };
-        candlesSeries?.update(hlBar);
-        upsertCandleBuffer(lastBootstrapData?.candles, hlBar);
-        if (lastCandleTimes.length && t > lastCandleTimes[lastCandleTimes.length - 1]) {
-          lastCandleTimes.push(t);
+        const applied = liveFeed.applyKline({
+          time: t,
+          open: o,
+          high: h,
+          low: l,
+          close: c,
+          volume: v,
+        });
+        if (!applied) return;
+
+        lastFutBarTime = applied.time;
+        candlesSeries?.update(applied);
+        upsertCandleBuffer(lastBootstrapData?.candles, applied);
+        if (lastCandleTimes.length && applied.time > lastCandleTimes[lastCandleTimes.length - 1]) {
+          lastCandleTimes.push(applied.time);
         }
-        liveFutLast = c;
+
+        if (chartMode === 'tpo' && tpoSeries && tpoHydrated && (INTERVAL_MS[curInterval] || 0) <= 1_800_000 && applied.time >= lastTpoBarTime) {
+          try {
+            tpoSeries.appendBars({
+              time: Float64Array.from([Math.trunc(applied.time)]),
+              open: Float64Array.from([applied.open]),
+              high: Float64Array.from([applied.high]),
+              low: Float64Array.from([applied.low]),
+              close: Float64Array.from([applied.close]),
+            });
+            lastTpoBarTime = Math.trunc(applied.time);
+          } catch {}
+        }
+
+        liveFutLast = applied.close;
         updateBasisHeader();
         maybeRefreshLevelsOnTick();
 
         if (!curBnFutActive) {
           const pal = CHART_PALETTES[curTheme] || CHART_PALETTES.light;
-          const rng = Math.max(h - l, c * 1e-6);
-          const proxyDelta = (v * c * ((c - o) / rng)) / 1e6;
+          const rng = Math.max(applied.high - applied.low, applied.close * 1e-6);
+          const proxyDelta = (applied.volume * applied.close * ((applied.close - applied.open) / rng)) / 1e6;
           const barDelta = hlLiveTradeDeltaM !== 0 ? hlLiveTradeDeltaM : proxyDelta;
           lastFutBarDelta = barDelta;
           const curPerpCvd = basePerpCvd + barDelta;
-          deltaSeries?.update({ time: t, value: barDelta, color: barDelta >= 0 ? pal.deltaUp : pal.deltaDown });
-          perpCvdSeries?.update({ time: t, value: curPerpCvd });
-          upsertScalarBuffer(lastBootstrapData?.perpDelta, t, barDelta);
-          upsertScalarBuffer(lastBootstrapData?.perpCvd, t, curPerpCvd);
+          deltaSeries?.update({ time: applied.time, value: barDelta, color: barDelta >= 0 ? pal.deltaUp : pal.deltaDown });
+          perpCvdSeries?.update({ time: applied.time, value: curPerpCvd });
+          upsertScalarBuffer(lastBootstrapData?.perpDelta, applied.time, barDelta);
+          upsertScalarBuffer(lastBootstrapData?.perpCvd, applied.time, curPerpCvd);
           $('l-pcvd').textContent = `${curPerpCvd >= 0 ? '+' : ''}${curPerpCvd.toFixed(1)}M`;
         }
       } else if (ch === 'trades' && Array.isArray(d)) {
@@ -1267,10 +1793,27 @@ function connectHlStream(mySeq) {
           const ts = Number(tr.time || Date.now());
           const isSell = tr.side === 'A';
           if (!Number.isFinite(px) || !Number.isFinite(sz)) continue;
+
           if (!curBnFutActive) {
             hlLiveTradeDeltaM += ((isSell ? -1 : 1) * px * sz) / 1e6;
           }
-          pushTape('HL', isSell, px, sz, ts);
+
+          // Fold into forming candle between kline ticks for sub-second smoothness
+          const folded = liveFeed.applyTrade(ts, px, sz, tid);
+          if (folded) {
+            if (folded.time > lastFutBarTime && lastFutBarTime > 0 && !curBnFutActive) {
+              basePerpCvd += lastFutBarDelta;
+              hlLiveTradeDeltaM = 0;
+              lastBnBarTime = folded.time;
+            }
+            lastFutBarTime = folded.time;
+            candlesSeries?.update(folded);
+            upsertCandleBuffer(lastBootstrapData?.candles, folded);
+            liveFutLast = folded.close;
+            updateBasisHeader();
+          }
+
+          handleIncomingTrade(VENUE_HL, 'HL', isSell, px, sz, ts);
         }
       } else if (ch === 'activeAssetCtx' && d.ctx && !curBnFutActive) {
         const ctx = d.ctx;
@@ -1297,16 +1840,18 @@ function connectHlStream(mySeq) {
 }
 
 function connectSpotStream(mySeq) {
+  if (curMode !== 'hybrid') return;
   const myWsSeq = wsSeq;
   const mySym = curSymbol;
   const myIv = curInterval;
   const ivMs = INTERVAL_MS[myIv] || 0;
   const symLower = mySym.toLowerCase();
-  const sStreams = tapeLive ? `${symLower}@kline_${myIv}/${symLower}@aggTrade` : `${symLower}@kline_${myIv}`;
-  const sUrl = `wss://stream.binance.com:9443/stream?streams=${sStreams}`;
+  const sStreams = [`${symLower}@kline_${myIv}`, `${symLower}@depth@100ms`];
+  if (wantsTradeStream()) sStreams.push(`${symLower}@aggTrade`);
+  const sUrl = `wss://stream.binance.com:9443/stream?streams=${sStreams.join('/')}`;
 
   const openSpot = () => {
-    if (mySeq !== sessionSeq || myWsSeq !== wsSeq || tabHibernated) return;
+    if (mySeq !== sessionSeq || myWsSeq !== wsSeq || tabHibernated || curMode !== 'hybrid') return;
     const sock = new WebSocket(sUrl);
     spotWs = sock;
     sock.onopen = () => {
@@ -1316,15 +1861,33 @@ function connectSpotStream(mySeq) {
       }
       spotWsOpen = true;
       syncLiveBadge();
+      resyncBookSnapshot(mySeq, myWsSeq, 'bn-spot');
     };
     sock.onmessage = (ev) => {
       if (mySeq !== sessionSeq || myWsSeq !== wsSeq || curSymbol !== mySym || curInterval !== myIv) return;
-      const msg = JSON.parse(ev.data);
+      let msg;
+      try {
+        msg = JSON.parse(ev.data);
+      } catch {
+        return;
+      }
       const stream = msg.stream || '';
       const d = msg.data;
       if (!d) return;
 
-      if (stream.includes('@kline_')) {
+      if (stream.includes('@depth')) {
+        const res = spotBookSync.message(
+          {
+            reset: false,
+            bids: d.b || [],
+            asks: d.a || [],
+            first: Number(d.U),
+            last: Number(d.u),
+          },
+          Date.now(),
+        );
+        if (res === 'gap') resyncBookSnapshot(mySeq, myWsSeq, 'bn-spot');
+      } else if (stream.includes('@kline_')) {
         const k = d.k;
         if (!k || k.i !== myIv) return;
         const t = Number(k.t);
@@ -1349,14 +1912,14 @@ function connectSpotStream(mySeq) {
           $('l-scvd').textContent = `${curSpotCvd >= 0 ? '+' : ''}${curSpotCvd.toFixed(1)}M`;
         }
       } else if (stream.endsWith('@aggTrade')) {
-        pushTape('SPOT', Boolean(d.m), parseFloat(d.p), parseFloat(d.q), Number(d.T || Date.now()));
+        handleIncomingTrade(VENUE_SPOT, 'SPOT', Boolean(d.m), parseFloat(d.p), parseFloat(d.q), Number(d.T || Date.now()));
       }
     };
     sock.onclose = () => {
       if (mySeq !== sessionSeq || myWsSeq !== wsSeq) return;
       spotWsOpen = false;
       syncLiveBadge();
-      if (!tabHibernated) setTimeout(() => openSpot(), 3500);
+      if (!tabHibernated && curMode === 'hybrid') setTimeout(() => openSpot(), 3500);
     };
     sock.onerror = () => {
       try { sock.close(); } catch {}
@@ -1364,6 +1927,247 @@ function connectSpotStream(mySeq) {
   };
 
   openSpot();
+}
+
+function connectLiqStreams(mySeq) {
+  const myWsSeq = wsSeq;
+  const mySym = curSymbol;
+
+  if (curMode === 'hybrid' && !isBnFutBlocked()) {
+    const openBnLiq = () => {
+      if (mySeq !== sessionSeq || myWsSeq !== wsSeq || tabHibernated || isBnFutBlocked()) return;
+      const sock = new WebSocket('wss://fstream.binance.com/ws/!forceOrder@arr');
+      bnLiqWs = sock;
+      sock.onmessage = (ev) => {
+        if (mySeq !== sessionSeq || myWsSeq !== wsSeq || curSymbol !== mySym) return;
+        let msg;
+        try {
+          msg = JSON.parse(ev.data);
+        } catch {
+          return;
+        }
+        const evLiq = parseBinanceForceOrder(msg, mySym);
+        if (evLiq) liqTracker.push(evLiq);
+      };
+      sock.onclose = () => {
+        if (mySeq !== sessionSeq || myWsSeq !== wsSeq) return;
+        if (!tabHibernated && curMode === 'hybrid' && !isBnFutBlocked()) {
+          setTimeout(() => openBnLiq(), 5000);
+        }
+      };
+      sock.onerror = () => {
+        try { sock.close(); } catch {}
+      };
+    };
+    openBnLiq();
+  }
+
+  const openBybLiq = () => {
+    if (mySeq !== sessionSeq || myWsSeq !== wsSeq || tabHibernated) return;
+    const sock = new WebSocket('wss://stream.bybit.com/v5/public/linear');
+    bybLiqWs = sock;
+    sock.onopen = () => {
+      if (mySeq !== sessionSeq || myWsSeq !== wsSeq) {
+        detachAndCloseWs(sock);
+        return;
+      }
+      try {
+        sock.send(JSON.stringify({ op: 'subscribe', args: [`allLiquidation.${mySym}`] }));
+      } catch {}
+    };
+    sock.onmessage = (ev) => {
+      if (mySeq !== sessionSeq || myWsSeq !== wsSeq || curSymbol !== mySym) return;
+      let msg;
+      try {
+        msg = JSON.parse(ev.data);
+      } catch {
+        return;
+      }
+      const hits = parseBybitLiquidation(msg, mySym);
+      for (const h of hits) liqTracker.push(h);
+    };
+    sock.onclose = () => {
+      if (mySeq !== sessionSeq || myWsSeq !== wsSeq) return;
+      if (!tabHibernated) setTimeout(() => openBybLiq(), 5000);
+    };
+    sock.onerror = () => {
+      try { sock.close(); } catch {}
+    };
+  };
+  openBybLiq();
+}
+
+function sampleAndPushHeatmap() {
+  if (typeof document !== 'undefined' && document.hidden) return;
+  const fBook = activePerpBook();
+  if (!fBook.synced) return;
+  const mid = fBook.mid();
+  if (!(mid > 0)) return;
+  const step = heatStep(mid);
+  if (!(step > 0)) return;
+
+  const books = curMode === 'hybrid' && spotBook.synced ? [fBook, spotBook] : [fBook];
+  const now = Math.max(lastHeatAppendMs + 1, Math.trunc(Date.now()));
+  const snap = sampleDepthSnapshot(books, step, mid, 160, now, true);
+  if (!snap.prices.length) return;
+
+  lastHeatAppendMs = snap.time;
+  let hist = depthHistoryBySym.get(curSymbol);
+  if (!hist) {
+    hist = [];
+    depthHistoryBySym.set(curSymbol, hist);
+  }
+  hist.push(snap);
+  if (hist.length > 400) hist.shift();
+
+  if (heatmapSeries && chartMode !== 'tpo') {
+    try {
+      heatmapSeries.appendDepth(snap);
+    } catch (e) {
+      console.warn('heatmap appendDepth err:', e);
+    }
+  }
+}
+
+function flushFootprintLive() {
+  if (chartMode !== 'footprint' || !footprintSeries || !fpHydrated) return;
+  if (printsRing.count <= lastFpRingCount) return;
+
+  const start = Math.max(printsRing.first, lastFpRingCount);
+  const end = printsRing.count;
+  const wantVenue = curMode === 'hybrid' && curBnFutActive ? VENUE_PERP : VENUE_HL;
+
+  const times = [];
+  const prices = [];
+  const sizes = [];
+  const sides = [];
+  let monoT = lastFpAppendMs;
+
+  for (let i = start; i < end; i++) {
+    const slot = i % printsRing.size;
+    if (printsRing.venue[slot] !== wantVenue) continue;
+    const t = Math.max(monoT, Math.trunc(printsRing.time[slot]));
+    monoT = t;
+    times.push(t);
+    prices.push(printsRing.price[slot]);
+    sizes.push(printsRing.qty[slot]);
+    sides.push(printsRing.buy[slot] ? 1 : -1);
+  }
+  lastFpRingCount = end;
+  if (!times.length) return;
+
+  lastFpAppendMs = monoT;
+  try {
+    footprintSeries.appendTrades({
+      time: Float64Array.from(times),
+      price: Float64Array.from(prices),
+      size: Float64Array.from(sizes),
+      side: Int8Array.from(sides),
+    });
+  } catch (e) {
+    console.warn('footprint live append err:', e);
+  }
+}
+
+async function hydrateFootprint(mySeq, restoreRange = null) {
+  if (chartMode !== 'footprint' || !footprintSeries) return;
+  const sym = curSymbol;
+  const mode = curMode;
+  fpHydrated = false;
+  lastFpAppendMs = 0;
+  const ringSnapCount = printsRing.count;
+
+  try {
+    const hist = await fetchRecentTradesForFootprint(sym, mode, { pages: 3 });
+    if (mySeq !== sessionSeq || curSymbol !== sym || curMode !== mode || chartMode !== 'footprint' || !footprintSeries) {
+      return;
+    }
+
+    const wantVenue = mode === 'hybrid' && curBnFutActive ? VENUE_PERP : VENUE_HL;
+    const combined = [];
+    for (const tr of hist) {
+      combined.push({
+        time: Math.trunc(tr.time),
+        price: tr.price,
+        qty: tr.qty,
+        side: tr.isSell ? -1 : 1,
+      });
+    }
+    const maxHistT = combined.length ? combined[combined.length - 1].time : 0;
+
+    for (let i = Math.max(printsRing.first, ringSnapCount); i < printsRing.count; i++) {
+      const slot = i % printsRing.size;
+      if (printsRing.venue[slot] !== wantVenue) continue;
+      const t = Math.trunc(printsRing.time[slot]);
+      if (t >= maxHistT) {
+        combined.push({
+          time: t,
+          price: printsRing.price[slot],
+          qty: printsRing.qty[slot],
+          side: printsRing.buy[slot] ? 1 : -1,
+        });
+      }
+    }
+
+    combined.sort((a, b) => a.time - b.time);
+    const len = combined.length;
+    if (len > 0) {
+      const time = new Float64Array(len);
+      const price = new Float64Array(len);
+      const size = new Float64Array(len);
+      const side = new Int8Array(len);
+      let monoT = 0;
+      for (let i = 0; i < len; i++) {
+        const t = Math.max(monoT, combined[i].time);
+        monoT = t;
+        time[i] = t;
+        price[i] = combined[i].price;
+        size[i] = combined[i].qty;
+        side[i] = combined[i].side;
+      }
+      lastFpAppendMs = monoT;
+      footprintSeries.appendTrades({ time, price, size, side });
+    }
+    lastFpRingCount = printsRing.count;
+    fpHydrated = true;
+
+    if (!restoreRange && chart) {
+      try {
+        chart.setBarSpacing(72);
+        chart.setRightOffset(0.5);
+      } catch {}
+    }
+  } catch (e) {
+    fpHydrated = true;
+    console.warn('footprint hydrate err:', e);
+  }
+}
+
+async function hydrateTpo(mySeq, restoreRange = null) {
+  if (chartMode !== 'tpo' || !tpoSeries) return;
+  const sym = curSymbol;
+  tpoHydrated = false;
+  lastTpoBarTime = 0;
+
+  try {
+    const bars = await fetchTpoBars(sym, 5);
+    if (mySeq !== sessionSeq || curSymbol !== sym || chartMode !== 'tpo' || !tpoSeries) return;
+    if (bars && bars.time.length) {
+      tpoSeries.appendBars(bars);
+      lastTpoBarTime = bars.time[bars.time.length - 1];
+    }
+    tpoHydrated = true;
+    renderLevels(lastLevels);
+    if (!restoreRange && chart) {
+      try {
+        chart.setBarSpacing(180);
+        chart.setRightOffset(0.5);
+      } catch {}
+    }
+  } catch (e) {
+    tpoHydrated = true;
+    console.warn('tpo hydrate err:', e);
+  }
 }
 
 function ensureWasm() {
@@ -1377,13 +2181,36 @@ function ensureWasm() {
   return wasmInitPromise;
 }
 
-async function ensureChart(interval) {
-  const paneKey = getPaneKey();
-  if (chart && chartInterval === interval && chartTheme === curTheme && chartPaneKey === paneKey) return chart;
+function updateThemeTag() {
+  const themeTag = $('chart-theme-tag');
+  if (!themeTag) return;
+  const tLbl = curTheme === 'dark' ? 'Dark' : 'Light';
+  const mLbl =
+    chartMode === 'tpo'
+      ? 'TPO Profile'
+      : chartMode === 'footprint'
+        ? `Footprint (${fpSubMode === 'delta' ? 'Delta' : 'Bid×Ask'})`
+        : 'Candles';
+  const overlays = [];
+  if (chartMode !== 'tpo' && paneState.heatmap) overlays.push('Heat');
+  if (chartMode !== 'tpo' && paneState.vp) overlays.push('VP');
+  const ovStr = overlays.length ? ` + ${overlays.join('/')}` : '';
+  themeTag.textContent = `( FerroChart 0.4.0 · ${tLbl} · ${mLbl}${ovStr} · WebAssembly )`;
+}
+
+async function ensureChart(interval, refPx = 0) {
+  const paneKey = getPaneKey(refPx);
+  if (chart && chartInterval === interval && chartTheme === curTheme && chartPaneKey === paneKey) {
+    updateThemeTag();
+    return chart;
+  }
   if (chart) {
     try { chart.destroy(); } catch {}
     chart = null;
     candlesSeries = null;
+    heatmapSeries = null;
+    footprintSeries = null;
+    tpoSeries = null;
     deltaSeries = null;
     perpCvdSeries = null;
     spotCvdSeries = null;
@@ -1393,28 +2220,85 @@ async function ensureChart(interval) {
     srLayerId = null;
     srLines = [];
     lastSrLineSig = '';
+    fpHydrated = false;
+    tpoHydrated = false;
   }
+
   const pal = CHART_PALETTES[curTheme] || CHART_PALETTES.light;
   const canvas = $('chart-canvas');
+  const maxSpacing = chartMode === 'tpo' ? 520 : chartMode === 'footprint' ? 220 : 120;
+
   chart = await FerroChart.create(canvas, {
     theme: curTheme,
     attributionLogo: false,
-    maxBarSpacing: 100,
+    maxBarSpacing: maxSpacing,
   });
+
   chartInterval = interval;
   chartTheme = curTheme;
   chartPaneKey = paneKey;
+  updateThemeTag();
 
-  const themeTag = $('chart-theme-tag');
-  if (themeTag) {
-    themeTag.textContent = `( FerroChart 0.4.0 · ${curTheme === 'dark' ? 'Dark' : 'Light'} · WebAssembly )`;
+  srLayerId = chart.addLayer({ pane: 0, position: 'belowSeries', build: buildOverlayLayerCommands });
+
+  const safeRefPx = refPx > 0 ? refPx : liveFutLast > 0 ? liveFutLast : 3000;
+
+  if (chartMode === 'tpo') {
+    try {
+      tpoSeries = chart.addTpo({
+        tickSize: tpoStep(safeRefPx),
+        rowSize: 1,
+        periodMs: 30 * 60_000,
+        sessionMs: 24 * 3_600_000,
+        sessionOffsetMs: 0,
+        valueArea: 0.7,
+        colors: pal.tpo,
+      });
+    } catch (e) {
+      console.warn('addTpo err:', e);
+    }
+    return chart;
   }
 
-  srLayerId = chart.addLayer({ pane: 0, position: 'belowSeries', build: buildSrLayerCommands });
+  if (paneState.heatmap) {
+    try {
+      heatmapSeries = chart.addHeatmap({
+        source: 'depth',
+        tickSize: heatStep(safeRefPx),
+        rowSize: 1,
+        columnMs: 3_000,
+        scale: 'log',
+        range: { percentile: 0.99 },
+        autoScale: false,
+        colors: pal.heatmap,
+      });
+    } catch (e) {
+      console.warn('addHeatmap err:', e);
+      heatmapSeries = null;
+    }
+  }
+
   candlesSeries = chart.addSeries('candlestick', {
     color: pal.candleUp,
     downColor: pal.candleDown,
   });
+
+  if (chartMode === 'footprint') {
+    try {
+      footprintSeries = chart.addFootprint({
+        tickSize: footprintStep(safeRefPx),
+        timeframeMs: Math.trunc(INTERVAL_MS[interval] || 300_000),
+        rowSize: 1,
+        mode: fpSubMode,
+        imbalanceRatio: 3,
+        showPoc: true,
+        colors: pal.footprint,
+      });
+    } catch (e) {
+      console.warn('addFootprint err:', e);
+      footprintSeries = null;
+    }
+  }
 
   if (paneState.delta) {
     const pDelta = chart.addPane(0.19);
@@ -1460,7 +2344,7 @@ async function ensureChart(interval) {
 }
 
 function syncOverlayIndicator(interval) {
-  if (!chart || !candlesSeries) return;
+  if (!chart || !candlesSeries || chartMode === 'tpo') return;
   const pal = CHART_PALETTES[curTheme] || CHART_PALETTES.light;
   const desired = interval === '1m' || interval === '5m' || interval === '15m' ? 'vwap' : 'ema';
   if (overlayIndicator && overlayKind === desired) {
@@ -1492,7 +2376,7 @@ function fetchBootstrapCached(symbol, interval, mode, forceNetwork = false) {
   if (!forceNetwork && inflightBootstrap.has(key)) {
     return inflightBootstrap.get(key);
   }
-  const p = buildBootstrapData(symbol, interval, mode, { includeTrades: tapeLive })
+  const p = buildBootstrapData(symbol, interval, mode, { includeTrades: wantsTradeStream() })
     .then((data) => {
       clientCache.set(key, { data, ts: Date.now() });
       return data;
@@ -1504,8 +2388,28 @@ function fetchBootstrapCached(symbol, interval, mode, forceNetwork = false) {
   return p;
 }
 
-function renderChartBuffers(data, restoreRange = null) {
+function replayHeatmapHistory() {
+  if (!heatmapSeries || chartMode === 'tpo') return;
+  const hist = depthHistoryBySym.get(curSymbol);
+  if (!hist || !hist.length) return;
+  for (const snap of hist) {
+    try {
+      heatmapSeries.appendDepth(snap);
+    } catch {}
+  }
+}
+
+function renderChartBuffers(data, restoreRange = null, mySeq = sessionSeq) {
   if (!chart || !data) return;
+
+  if (chartMode === 'tpo') {
+    updateRegimeHeader(lastLevels);
+    renderLevelsMatrix(lastLevels);
+    void hydrateTpo(mySeq, restoreRange);
+    requestAnimationFrame(() => setChartFading(false));
+    return;
+  }
+
   const pal = CHART_PALETTES[curTheme] || CHART_PALETTES.light;
   const c = data.candles;
   const pd = data.perpDelta;
@@ -1538,6 +2442,7 @@ function renderChartBuffers(data, restoreRange = null) {
     oiSeries.setData({ time: Float64Array.from(oi.t), value: Float64Array.from(oi.v) });
   }
 
+  replayHeatmapHistory();
   syncOverlayIndicator(curInterval);
   renderLevels(lastLevels);
 
@@ -1559,6 +2464,11 @@ function renderChartBuffers(data, restoreRange = null) {
   } else {
     chart.scrollToRealtime();
   }
+
+  if (chartMode === 'footprint') {
+    void hydrateFootprint(mySeq, restoreRange);
+  }
+
   requestAnimationFrame(() => setChartFading(false));
 }
 
@@ -1589,6 +2499,20 @@ function applyBootstrapData(data, mySeq) {
   const pd = lastBootstrapData.perpDelta;
   const pc = lastBootstrapData.perpCvd;
   const sc = lastBootstrapData.spotCvd;
+
+  if (c.t.length > 0) {
+    const idx = c.t.length - 1;
+    liveFeed = new LiveCandleFeed(INTERVAL_MS[curInterval] || 300_000);
+    liveFeed.seed({
+      time: c.t[idx],
+      open: c.o[idx],
+      high: c.h[idx],
+      low: c.l[idx],
+      close: c.c[idx],
+      volume: c.v[idx],
+      closed: false,
+    });
+  }
 
   lastCandleTimes = c.t.slice();
   const pdLast = pd.v.length ? pd.v[pd.v.length - 1] : 0;
@@ -1651,25 +2575,32 @@ function applyBootstrapData(data, mySeq) {
   cachedBn1h = data._cachedBn1h || [];
   cachedSpot1h = data._cachedSpot1h || [];
 
-  tapeRows = [];
-  largePrintCount = 0;
   lastFutAggId = 0;
   lastHlTid = 0;
-  $('tape-list').innerHTML = '';
   syncTapeControl();
-  if (tapeLive && Array.isArray(data.recentTrades) && data.recentTrades.length > 0) {
+  if (wantsTradeStream() && Array.isArray(data.recentTrades) && data.recentTrades.length > 0) {
     for (const tr of data.recentTrades) {
       if (tr.venue === 'HL' && tr.id > lastHlTid) lastHlTid = tr.id;
       if (tr.venue === 'PERP' && tr.id > lastFutAggId) lastFutAggId = tr.id;
-      pushTape(tr.venue || 'HL', Boolean(tr.isSell), tr.price, tr.qty, tr.ts);
+      handleIncomingTrade(
+        tr.venue === 'PERP' ? VENUE_PERP : tr.venue === 'SPOT' ? VENUE_SPOT : VENUE_HL,
+        tr.venue || 'HL',
+        Boolean(tr.isSell),
+        tr.price,
+        tr.qty,
+        tr.ts,
+        true,
+      );
     }
   }
+  renderTapeUi(true);
+  renderLiqStatsUi(true);
 
   $('r-top-pos').textContent = data.ratios?.topPos ?? '--';
   $('r-top-acc').textContent = data.ratios?.topAcc ?? '--';
   $('r-glob-acc').textContent = data.ratios?.globAcc ?? '--';
 
-  renderChartBuffers(lastBootstrapData);
+  renderChartBuffers(lastBootstrapData, null, mySeq);
 
   if (data.dom) {
     lastDomFetchTs = Date.now();
@@ -1681,15 +2612,49 @@ function applyBootstrapData(data, mySeq) {
   startPreparedMetricCountUps();
 }
 
+function resetSessionOrderflowState(resetSymbolFeeds = true) {
+  futBook = new LiveBook(2_000);
+  hlFallbackBook = new LiveBook(500);
+  spotBook = new LiveBook(2_000);
+  futBookSync = new BookSync(futBook, false);
+  hlFallbackSync = new BookSync(hlFallbackBook, true);
+  spotBookSync = new BookSync(spotBook, false);
+  lastFutSnapAt = 0;
+  lastSpotSnapAt = 0;
+  futSnapInFlight = false;
+  spotSnapInFlight = false;
+  lastRenderedDomVer = -1;
+  lastRenderedTapeVer = -1;
+  lastRenderedLiqVer = -1;
+  lastFpAppendMs = 0;
+  lastFpRingCount = 0;
+  fpHydrated = false;
+  lastTpoBarTime = 0;
+  tpoHydrated = false;
+  if (resetSymbolFeeds) {
+    printsRing.clear();
+    sweepTape.clear();
+    liqTracker.reset();
+    cachedDeepBooks = null;
+    lastHeatAppendMs = 0;
+  }
+}
+
+let prevSessionSymMode = `${curSymbol}:${curMode}`;
+
 async function bootSession() {
   const tClick = performance.now();
   sessionSeq += 1;
   const mySeq = sessionSeq;
   closeSocketsAndTimers();
 
-  const threshK = ((SYM_CFG[curSymbol]?.tapeMin || 50_000) / 1000).toFixed(0);
-  $('tape-title').textContent = `( Tape ≥ $${threshK}k )`;
+  const curSymMode = `${curSymbol}:${curMode}`;
+  resetSessionOrderflowState(curSymMode !== prevSessionSymMode);
+  prevSessionSymMode = curSymMode;
+
   syncTapeControl();
+  renderTapeUi(true);
+  renderLiqStatsUi(true);
 
   const key = `${curSymbol}:${curInterval}:${curMode}`;
   const hit = clientCache.get(key);
@@ -1698,7 +2663,7 @@ async function bootSession() {
     setChartFading(true);
     if (!reduceMotion) await waitMs(160);
     if (mySeq !== sessionSeq) return;
-    await ensureChart(curInterval);
+    await ensureChart(curInterval, hit.data.meta.futLast);
     if (mySeq !== sessionSeq) return;
     applyBootstrapData(hit.data, mySeq);
     window.__lastSwitchMs = Number((performance.now() - tClick).toFixed(2));
@@ -1729,7 +2694,7 @@ async function bootSession() {
   }
   if (mySeq !== sessionSeq) return;
 
-  await ensureChart(curInterval);
+  await ensureChart(curInterval, data.meta.futLast);
   if (mySeq !== sessionSeq) return;
 
   applyBootstrapData(data, mySeq);
@@ -1741,10 +2706,11 @@ function reconnectLiveSockets(mySeq) {
   if (mySeq !== sessionSeq || tabHibernated) return;
   closeWebSocketsOnly();
   connectHlStream(mySeq);
-  connectSpotStream(mySeq);
-  if (curMode === 'hybrid' && curBnFutActive) {
-    connectBnFutStream(mySeq);
+  if (curMode === 'hybrid') {
+    connectSpotStream(mySeq);
+    if (curBnFutActive) connectBnFutStream(mySeq);
   }
+  connectLiqStreams(mySeq);
 }
 
 function startLiveStreams(mySeq) {
@@ -1753,10 +2719,23 @@ function startLiveStreams(mySeq) {
     liveTimer = setInterval(() => pollLiveBinance(mySeq), 30_000);
   }
   domTimer = setInterval(() => refreshDOM(mySeq), 30_000);
+  domFlushTimer = setInterval(() => {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    flushLiveDomUi(false);
+    renderTapeUi(false);
+    renderLiqStatsUi(false);
+  }, 150);
+  heatSampleTimer = setInterval(() => sampleAndPushHeatmap(), 3_000);
+  fpFlushTimer = setInterval(() => flushFootprintLive(), 250);
   levelsTimer = setInterval(() => {
     if (typeof document === 'undefined' || !document.hidden) refreshLevelsLocal();
   }, 30_000);
   levelInputsTimer = setInterval(() => refreshLevelInputsLive(mySeq), 900_000);
+  void fetchDeepBooksForSync(curSymbol, curMode)
+    .then((d) => {
+      if (mySeq === sessionSeq && d) cachedDeepBooks = d;
+    })
+    .catch(() => {});
 }
 
 // Preload WASM + initial ETHUSDT 5m data in parallel immediately
@@ -1783,15 +2762,44 @@ document.querySelectorAll('#tf-group .btn').forEach((btn) => {
 
 $('btn-tape-live')?.addEventListener('click', () => {
   tapeLive = !tapeLive;
-  try {
-    localStorage.setItem('of_tape_live_v1', tapeLive ? '1' : '0');
-  } catch {}
-  tapeRows = [];
-  largePrintCount = 0;
+  writeStorage('of_tape_live_v1', tapeLive ? '1' : '0');
   syncTapeControl();
+  renderTapeUi(true);
   if (!tabHibernated && lastBootstrapData) {
     reconnectLiveSockets(sessionSeq);
   }
+});
+
+document.querySelectorAll('#tape-filt .tape-filt-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    tapeFilter = btn.dataset.filt || '50000';
+    writeStorage('of_tape_filt_v1', tapeFilter);
+    syncTapeControl();
+    renderTapeUi(true);
+  });
+});
+
+document.querySelectorAll('#dom-view-group .btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const next = btn.dataset.domView === 'ladder' ? 'ladder' : 'depth';
+    if (next === domView) return;
+    const prevWants = wantsTradeStream();
+    domView = next;
+    writeStorage('of_dom_view_v1', domView);
+    syncDomViewButtons();
+    if (lastDom) renderDOM(lastDom);
+    else flushLiveDomUi(true);
+    if (!prevWants && wantsTradeStream() && !tabHibernated && lastBootstrapData) {
+      reconnectLiveSockets(sessionSeq);
+    }
+  });
+});
+
+$('btn-dom-reset')?.addEventListener('click', () => {
+  futBook.resetSessionStats();
+  hlFallbackBook.resetSessionStats();
+  spotBook.resetSessionStats();
+  flushLiveDomUi(true);
 });
 
 document.addEventListener('visibilitychange', () => {
@@ -1885,6 +2893,27 @@ function syncThemeButtons() {
   });
 }
 
+function syncDomViewButtons() {
+  document.querySelectorAll('#dom-view-group .btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.domView === domView);
+  });
+}
+
+function syncModeControls() {
+  document.querySelectorAll('#mode-group .btn[data-chart-mode]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.chartMode === chartMode);
+  });
+  const fpBtn = $('leg-fp-mode');
+  if (fpBtn) {
+    fpBtn.classList.toggle('is-hidden', chartMode !== 'footprint');
+    fpBtn.textContent = fpSubMode === 'delta' ? 'FP: Delta' : 'FP: Bid×Ask';
+  }
+  $('leg-tpo-info')?.classList.toggle('is-hidden', chartMode !== 'tpo');
+  $('leg-heat-info')?.classList.toggle('is-hidden', chartMode === 'tpo' || !paneState.heatmap);
+  $('leg-vp-info')?.classList.toggle('is-hidden', chartMode === 'tpo' || !paneState.vp);
+  updatePaneLegend(curBnFutActive);
+}
+
 function syncPaneControls() {
   document.querySelectorAll('#pane-group .btn[data-pane]').forEach((b) => {
     const on = Boolean(paneState[b.dataset.pane]);
@@ -1892,27 +2921,30 @@ function syncPaneControls() {
     b.setAttribute('aria-pressed', String(on));
   });
   $('pane-legend')?.classList.toggle('is-hidden', !paneState.legend);
-  $('leg-item-delta')?.classList.toggle('is-hidden', !paneState.delta);
-  $('leg-item-cvd')?.classList.toggle('is-hidden', !paneState.cvd);
-  $('leg-item-oi')?.classList.toggle('is-hidden', !paneState.oi);
+  $('leg-item-delta')?.classList.toggle('is-hidden', chartMode === 'tpo' || !paneState.delta);
+  $('leg-item-cvd')?.classList.toggle('is-hidden', chartMode === 'tpo' || !paneState.cvd);
+  $('leg-item-oi')?.classList.toggle('is-hidden', chartMode === 'tpo' || !paneState.oi);
+  syncModeControls();
 }
 
-async function rebuildChartPreservingView() {
+async function rebuildChartPreservingView(keepRange = true) {
   rebuildSeq += 1;
   const mySeq = rebuildSeq;
   if (!wasmReady || !lastBootstrapData) return;
 
   let vr = null;
-  try {
-    vr = chart ? chart.visibleLogicalRange() : null;
-  } catch {}
+  if (keepRange) {
+    try {
+      vr = chart ? chart.visibleLogicalRange() : null;
+    } catch {}
+  }
   setChartFading(true);
   if (!reduceMotion) await waitMs(160);
   if (mySeq !== rebuildSeq) return;
-  await ensureChart(curInterval);
+  await ensureChart(curInterval, lastBootstrapData.meta.futLast);
   if (mySeq !== rebuildSeq) return;
 
-  renderChartBuffers(lastBootstrapData, vr);
+  renderChartBuffers(lastBootstrapData, vr, sessionSeq);
   const activeTool = document.querySelector('#draw-group .btn.active[data-tool]')?.dataset.tool;
   if (activeTool && activeTool !== 'cursor') {
     try { chart.drawings.startTool(activeTool); } catch {}
@@ -1922,23 +2954,41 @@ async function rebuildChartPreservingView() {
 async function switchTheme(nextTheme) {
   if (nextTheme !== 'light' && nextTheme !== 'dark') return;
   curTheme = nextTheme;
-  try {
-    localStorage.setItem('of_theme_v1', curTheme);
-  } catch {}
+  writeStorage('of_theme_v1', curTheme);
   syncThemeButtons();
   refreshHexTheme();
-  await rebuildChartPreservingView();
+  await rebuildChartPreservingView(true);
 }
 
 async function togglePane(paneKey) {
   if (!(paneKey in paneState)) return;
   paneState[paneKey] = !paneState[paneKey];
-  try {
-    localStorage.setItem('of_panes_v1', JSON.stringify(paneState));
-  } catch {}
+  writeStorage('of_panes_v1', JSON.stringify(paneState));
   syncPaneControls();
   if (paneKey === 'legend') return;
-  await rebuildChartPreservingView();
+  if (paneKey === 'vp') {
+    if (srLayerId !== null && chart) {
+      try { chart.invalidateLayer(srLayerId); } catch {}
+    }
+    return;
+  }
+  await rebuildChartPreservingView(true);
+}
+
+async function switchChartMode(nextMode) {
+  if (nextMode !== 'candles' && nextMode !== 'footprint' && nextMode !== 'tpo') return;
+  if (nextMode === chartMode) return;
+  const prevWants = wantsTradeStream();
+  const prevMode = chartMode;
+  chartMode = nextMode;
+  writeStorage('of_chart_mode_v1', chartMode);
+  syncPaneControls();
+
+  if (!prevWants && wantsTradeStream() && !tabHibernated && lastBootstrapData) {
+    reconnectLiveSockets(sessionSeq);
+  }
+  const keepRange = prevMode !== 'tpo' && nextMode !== 'tpo';
+  await rebuildChartPreservingView(keepRange);
 }
 
 document.querySelectorAll('#theme-group .btn').forEach((btn) => {
@@ -1951,6 +3001,21 @@ document.querySelectorAll('#pane-group .btn[data-pane]').forEach((btn) => {
   btn.addEventListener('click', () => {
     togglePane(btn.dataset.pane).catch((e) => console.warn('pane toggle err:', e));
   });
+});
+
+document.querySelectorAll('#mode-group .btn[data-chart-mode]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    switchChartMode(btn.dataset.chartMode).catch((e) => console.warn('mode switch err:', e));
+  });
+});
+
+$('leg-fp-mode')?.addEventListener('click', () => {
+  fpSubMode = fpSubMode === 'bidAsk' ? 'delta' : 'bidAsk';
+  writeStorage('of_fp_submode_v1', fpSubMode);
+  syncModeControls();
+  if (chartMode === 'footprint') {
+    rebuildChartPreservingView(true).catch((e) => console.warn('fp submode err:', e));
+  }
 });
 
 let hexApi = null;
@@ -2146,6 +3211,7 @@ function initLabChrome() {
   hexApi = initHexBackground();
   initChartHint();
   syncThemeButtons();
+  syncDomViewButtons();
   syncPaneControls();
   syncTapeControl();
   document.querySelectorAll('.roll').forEach((el) => {
